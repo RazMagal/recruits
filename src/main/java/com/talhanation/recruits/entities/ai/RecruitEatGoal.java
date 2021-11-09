@@ -18,8 +18,9 @@ public class RecruitEatGoal extends Goal {
     @Override
     public boolean canUse() {
         if (recruit.isUsingItem()) return false;
+        if (recruit.beforeFoodItem != null) return false;
 
-        float currentHealth =  recruit.getHealth();
+        float currentHealth = recruit.getHealth();
         float maxHealth = recruit.getMaxHealth();
 
         if (recruit.getTarget() != null){
@@ -30,14 +31,13 @@ public class RecruitEatGoal extends Goal {
 
     }
 
-
     @Override
     public void start() {
         if (hasFoodInInv()) {
             recruit.beforeFoodItem = recruit.getItemInHand(Hand.OFF_HAND);
 
             recruit.setIsEating(true);
-            recruit.setItemInHand(Hand.OFF_HAND, foodItem.getItem().getDefaultInstance());
+            recruit.setItemInHand(Hand.OFF_HAND, foodItem);
 
             recruit.startUsingItem(Hand.OFF_HAND);
 
@@ -52,17 +52,15 @@ public class RecruitEatGoal extends Goal {
         return canUse();
     }
 
-    @Override
-    public void stop() {
-    }
-
     private boolean hasFoodInInv(){
         Inventory inventory = recruit.getInventory();
 
         for(int i = 0; i < inventory.getContainerSize(); i++){
             ItemStack itemStack = inventory.getItem(i);
             if (itemStack.isEdible()){
-                foodItem = itemStack;
+                foodItem = itemStack.copy();
+                foodItem.grow(1);
+                itemStack.shrink(1);
 
                 return true;
             }
