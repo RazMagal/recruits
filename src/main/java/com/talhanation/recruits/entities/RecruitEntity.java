@@ -30,7 +30,7 @@ public class RecruitEntity extends AbstractRecruitEntity {
     @Override
     protected void registerGoals() {
        super.registerGoals();
-        this.goalSelector.addGoal(2, new RecruitUseShield(this));
+        this.goalSelector.addGoal(2, new UseShield(this));
     }
 
     //ATTRIBUTES
