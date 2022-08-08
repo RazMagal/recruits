@@ -1,8 +1,9 @@
 package com.talhanation.recruits.network;
 
+import com.talhanation.recruits.CommandEvents;
+import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.world.entity.Entity;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -17,9 +18,10 @@ public class MessageEscortEntity implements Message<MessageEscortEntity> {
     private int group;
 
     public MessageEscortEntity(){
+
     }
 
-    public MessageEscortEntity(UUID uuid, UUID target) {
+    public MessageEscortEntity(UUID uuid, UUID target, int group) {
         this.uuid = uuid;
         this.target = target;
         this.group = 0;
@@ -31,15 +33,11 @@ public class MessageEscortEntity implements Message<MessageEscortEntity> {
     }
 
     public void executeServerSide(NetworkEvent.Context context){
-        List<Entity> list = Objects.requireNonNull(context.getSender()).level.getEntitiesOfClass(Entity.class, context.getSender().getBoundingBox().inflate(24.0D));
-        for (Entity entities : list){
-
-            if (entities.getUUID().equals(this.uuid)){
-
-            }
-                //RecruitEvents.onEscortButton(entities, target, group);
+        List<AbstractRecruitEntity> list = Objects.requireNonNull(context.getSender()).level.getEntitiesOfClass(AbstractRecruitEntity.class, context.getSender().getBoundingBox().inflate(64.0D));
+        for (AbstractRecruitEntity recruits : list) {
+            CommandEvents.onEscortButton(uuid, recruits, target, group);
+            CommandEvents.onRKeyPressed(uuid, recruits, 5, this.group, false);
         }
-
     }
     public MessageEscortEntity fromBytes(FriendlyByteBuf buf) {
         this.uuid = buf.readUUID();
