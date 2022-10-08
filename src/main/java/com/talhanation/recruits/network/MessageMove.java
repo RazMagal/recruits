@@ -4,6 +4,7 @@ import com.talhanation.recruits.CommandEvents;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -29,9 +30,10 @@ public class MessageMove implements Message<MessageMove> {
     }
 
     public void executeServerSide(NetworkEvent.Context context) {
+        ServerPlayer serverPlayer = context.getSender();
         List<AbstractRecruitEntity> list = Objects.requireNonNull(context.getSender()).level.getEntitiesOfClass(AbstractRecruitEntity.class, context.getSender().getBoundingBox().inflate(64.0D));
         for (AbstractRecruitEntity recruits : list) {
-                CommandEvents.onMoveCommand(this.player, recruits, group);
+                CommandEvents.onMoveCommand(serverPlayer, this.player, recruits, group);
         }
     }
     public MessageMove fromBytes(FriendlyByteBuf buf) {
