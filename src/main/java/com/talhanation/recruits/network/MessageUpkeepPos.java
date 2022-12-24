@@ -33,7 +33,8 @@ public class MessageUpkeepPos implements Message<MessageUpkeepPos> {
         ServerPlayer serverPlayer = context.getSender();
         List<AbstractRecruitEntity> list = Objects.requireNonNull(context.getSender()).level.getEntitiesOfClass(AbstractRecruitEntity.class, context.getSender().getBoundingBox().inflate(64.0D));
         for (AbstractRecruitEntity recruits : list) {
-            CommandEvents.onUpkeepCommand(serverPlayer, this.player, recruits, group);
+
+            CommandEvents.onUpkeepCommand(serverPlayer, this.player, recruits, group, false, null);
         }
     }
     public MessageUpkeepPos fromBytes(FriendlyByteBuf buf) {
