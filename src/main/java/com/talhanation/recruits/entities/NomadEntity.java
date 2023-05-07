@@ -1,5 +1,6 @@
 package com.talhanation.recruits.entities;
 
+import com.talhanation.recruits.entities.ai.NomadAttackAI;
 import com.talhanation.recruits.init.ModEntityTypes;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -20,7 +21,7 @@ import net.minecraft.world.level.ServerLevelAccessor;
 
 import javax.annotation.Nullable;
 
-public class NomadEntity extends BowmanEntity{
+public class NomadEntity extends BowmanEntity {
 
     private static final EntityDataAccessor<Boolean> HAD_HORSE = SynchedEntityData.defineId(NomadEntity.class, EntityDataSerializers.BOOLEAN);
 
@@ -57,6 +58,7 @@ public class NomadEntity extends BowmanEntity{
     @Override
     protected void registerGoals() {
         super.registerGoals();
+        this.goalSelector.addGoal(2, new NomadAttackAI(this));
     }
 
     //ATTRIBUTES
@@ -124,5 +126,11 @@ public class NomadEntity extends BowmanEntity{
                 }
             }
         }
+    }
+
+    public enum State {
+        //IDLE,
+        SELECT_TARGET, // Der Bogenschütze richtet seine Waffe auf das ausgewählte Ziel aus
+        CIRCLE_TARGET, // Der Bogenschütze bewegt sich um das Ziel herum, um es aus verschiedenen Winkeln anzugreifen
     }
 }
