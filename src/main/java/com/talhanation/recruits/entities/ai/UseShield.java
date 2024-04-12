@@ -2,6 +2,7 @@ package com.talhanation.recruits.entities.ai;
 
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.HorsemanEntity;
+import com.talhanation.recruits.util.AttackUtil;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -58,12 +59,9 @@ public class UseShield extends Goal {
     }
 
     public boolean canRaiseShield() {
-        boolean isSelfTarget = false;
+        boolean isSelfTargeted = false;
         LivingEntity target = this.entity.getTarget();
 
-        if (target instanceof Mob mobTarget) {
-            isSelfTarget = mobTarget.getTarget() != null && mobTarget.getTarget().is(entity);
-        }
         if (target != null && target.isAlive()) {
             Vec3 toTarget = this.entity.position().vectorTo(target.position());
             Vec3 forward = this.entity.getForward();
@@ -71,20 +69,28 @@ public class UseShield extends Goal {
                 return false;
             }
 
-            ItemStack itemStackinHand = target.getItemInHand(InteractionHand.MAIN_HAND);
-            Item itemInHand = itemStackinHand.getItem();
+            if (target instanceof Mob mobTarget) {
+                isSelfTargeted = mobTarget.getTarget() != null && mobTarget.getTarget().is(entity);
+            }
+            
+            ItemStack itemStackInHand = target.getItemInHand(InteractionHand.MAIN_HAND);
+            double targetReach = AttackUtil.getAttackReachSqr(target);
+            Item itemInHand = itemStackInHand.getItem();
+            double distanceToTarget = this.entity.distanceToSqr(target);
+            boolean isClose = this.entity instanceof HorsemanEntity horseman && horseman.isPassenger() ? distanceToTarget <= targetReach * (1.6) : distanceToTarget <= targetReach * (1.3) ;
+            boolean isFar = distanceToTarget >= targetReach * 3;
+            boolean inRange =  !isFar && distanceToTarget <= targetReach * (1.6);
 
-            boolean isClose = this.entity instanceof HorsemanEntity horseman && horseman.isPassenger() ? target.distanceTo(this.entity) <= 5.75D : target.distanceTo(this.entity) <= 3.75D;
-            boolean isFar = target.distanceTo(this.entity) >= 20.0D;
-            boolean inRange =  !isFar && target.distanceTo(this.entity) <= 15.0D;
+            boolean isDanger = isSelfTargeted && itemInHand instanceof CrossbowItem && CrossbowItem.isCharged(itemStackInHand)
+                    || itemInHand instanceof AxeItem
+                    || itemInHand instanceof PickaxeItem
+                    || itemInHand instanceof SwordItem;
 
-            boolean isDanger = isSelfTarget && itemInHand instanceof CrossbowItem && CrossbowItem.isCharged(itemStackinHand) || itemInHand instanceof AxeItem || itemInHand instanceof PickaxeItem || itemInHand instanceof SwordItem;
-
-            if (target instanceof RangedAttackMob && inRange && isSelfTarget) {
+            if (target instanceof RangedAttackMob && inRange && isSelfTargeted) {
                 return true;
             }
 
-            if ((isClose && (isSelfTarget || target instanceof Player)) && (isDanger || (target instanceof Monster))){
+            if ((isClose && (isSelfTargeted || target instanceof Player)) && (isDanger || (target instanceof Monster))){
                 return true;
             }
 
@@ -92,7 +98,7 @@ public class UseShield extends Goal {
                 return false;
             }
 
-            if ( (itemInHand instanceof BowItem && !isClose) || (itemInHand instanceof CrossbowItem && CrossbowItem.isCharged(itemStackinHand) ) && inRange){
+            if ( (itemInHand instanceof BowItem && !isClose) || (itemInHand instanceof CrossbowItem && CrossbowItem.isCharged(itemStackInHand) ) && inRange){
                 return true;
             }
         }
