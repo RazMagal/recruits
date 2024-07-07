@@ -1,22 +1,23 @@
 package com.talhanation.recruits.network;
 
+import com.talhanation.recruits.CommandEvents;
 import com.talhanation.recruits.client.gui.CommandScreen;
+import com.talhanation.recruits.client.gui.component.RecruitsGroup;
 import de.maxhenkel.corelib.net.Message;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
-import java.util.UUID;
-
 
 public class MessageToClientUpdateCommandScreen implements Message<MessageToClientUpdateCommandScreen> {
-    public int recruitsInCommand;
-
+    private CompoundTag nbt;
     public MessageToClientUpdateCommandScreen() {
+
     }
 
-    public MessageToClientUpdateCommandScreen(int recruitsInCommand) {
-        this.recruitsInCommand = recruitsInCommand;
+    public MessageToClientUpdateCommandScreen(CompoundTag nbt) {
+        this.nbt = nbt;
     }
 
     @Override
@@ -26,18 +27,20 @@ public class MessageToClientUpdateCommandScreen implements Message<MessageToClie
 
     @Override
     public void executeClientSide(NetworkEvent.Context context) {
-        CommandScreen.recruitsInCommand = this.recruitsInCommand;
+
+        CommandScreen.groups = CommandEvents.getRecruitsGroupListFormNBT(this.nbt);
     }
 
     @Override
     public MessageToClientUpdateCommandScreen fromBytes(FriendlyByteBuf buf) {
-        this.recruitsInCommand = buf.readInt();
+        this.nbt = buf.readNbt();
         return this;
     }
 
     @Override
     public void toBytes(FriendlyByteBuf buf) {
-        buf.writeInt(recruitsInCommand);
+        buf.writeNbt(nbt);
+
     }
 
 }
