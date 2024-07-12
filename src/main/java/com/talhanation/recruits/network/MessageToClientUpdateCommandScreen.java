@@ -2,12 +2,15 @@ package com.talhanation.recruits.network;
 
 import com.talhanation.recruits.CommandEvents;
 import com.talhanation.recruits.client.gui.CommandScreen;
+import com.talhanation.recruits.client.gui.RecruitInventoryScreen;
 import com.talhanation.recruits.client.gui.component.RecruitsGroup;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
+
+import java.util.List;
 
 
 public class MessageToClientUpdateCommandScreen implements Message<MessageToClientUpdateCommandScreen> {
@@ -27,7 +30,6 @@ public class MessageToClientUpdateCommandScreen implements Message<MessageToClie
 
     @Override
     public void executeClientSide(NetworkEvent.Context context) {
-
         CommandScreen.groups = CommandEvents.getRecruitsGroupListFormNBT(this.nbt);
     }
 
@@ -40,7 +42,6 @@ public class MessageToClientUpdateCommandScreen implements Message<MessageToClie
     @Override
     public void toBytes(FriendlyByteBuf buf) {
         buf.writeNbt(nbt);
-
     }
 
 }
