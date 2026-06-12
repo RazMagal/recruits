@@ -31,6 +31,11 @@ public class MessageAddPlayerToTeam implements Message<MessageAddPlayerToTeam> {
         ServerPlayer player = Objects.requireNonNull(context.getSender());
         ServerLevel world = player.serverLevel();
 
+        // Only a member of the team may add players to it (the leader, via the faction-manage GUI).
+        // addPlayerToTeam() does not verify this, so without the check any client could add itself
+        // (or anyone) to ANY faction.
+        if (player.getTeam() == null || !player.getTeam().getName().equals(this.teamName)) return;
+
         FactionEvents.addPlayerToTeam(player, world, this.teamName, this.namePlayerToAdd);
     }
 
