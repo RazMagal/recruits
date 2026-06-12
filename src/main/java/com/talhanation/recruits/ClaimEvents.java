@@ -208,6 +208,14 @@ public class ClaimEvents {
         PlayerTeam team = level.getScoreboard().getPlayerTeam(teamName);
         if(team == null) return;
 
+        // Don't hijack another faction's leader noble by mere proximity — a noble changes allegiance
+        // only through its own faction's mechanics, not by wandering into (or being surrounded by) a
+        // rival claim. Absorbing it here would silently dissolve/steal the other faction.
+        if (livingEntity instanceof VillagerNobleEntity leaderNoble && leaderNoble.isFactionLeader()
+                && !teamName.equals(leaderNoble.getFactionStringID())) {
+            return;
+        }
+
         if(livingEntity.getTeam() == null || !livingEntity.getTeam().getName().equals(team.getName())) level.getScoreboard().addPlayerToTeam(livingEntity.getStringUUID(), team);
 
         if(livingEntity instanceof VillagerNobleEntity noble){
