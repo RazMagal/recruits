@@ -7,7 +7,8 @@ import com.talhanation.recruits.world.RecruitsClaim;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -29,10 +30,26 @@ public class MessageUpdateClaim implements Message<MessageUpdateClaim> {
     }
 
     public void executeServerSide(NetworkEvent.Context context){
-        RecruitsClaim updatedClaim = RecruitsClaim.fromNBT(this.claimNBT);
         if(!RecruitsServerConfig.AllowClaiming.get()) return;
 
-        ClaimEvents.recruitsClaimManager.addOrUpdateClaim((ServerLevel) context.getSender().getCommandSenderWorld(), updatedClaim);
+        ServerPlayer sender = context.getSender();
+        if (sender == null) return;
+
+        RecruitsClaim updatedClaim = RecruitsClaim.fromNBT(this.claimNBT);
+        if (updatedClaim == null) return;
+
+        // The claim must belong to the sender's own faction — without this a crafted packet could
+        // create or overwrite a claim for any faction (client controls the whole claim NBT).
+        if (sender.getTeam() == null || !sender.getTeam().getName().equals(updatedClaim.getOwnerFactionStringID())) return;
+
+        // And it must not overwrite chunks already owned by a different faction: addOrUpdateClaim
+        // blindly put()s every claimed chunk, so without this guard an "update" could steal territory.
+        for (ChunkPos pos : updatedClaim.getClaimedChunks()) {
+            RecruitsClaim existing = ClaimEvents.recruitsClaimManager.getClaim(pos);
+            if (existing != null && !existing.getOwnerFactionStringID().equals(updatedClaim.getOwnerFactionStringID())) return;
+        }
+
+        ClaimEvents.recruitsClaimManager.addOrUpdateClaim(sender.serverLevel(), updatedClaim);
     }
     public MessageUpdateClaim fromBytes(FriendlyByteBuf buf) {
         this.claimNBT = buf.readNbt();
