@@ -5,7 +5,7 @@ import com.talhanation.recruits.world.RecruitsClaim;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -27,10 +27,26 @@ public class MessageDeleteClaim implements Message<MessageDeleteClaim> {
     }
 
     public void executeServerSide(NetworkEvent.Context context){
-        RecruitsClaim claim = RecruitsClaim.fromNBT(this.claimNBT);
+        ServerPlayer sender = context.getSender();
+        if (sender == null) return;
+
+        RecruitsClaim incoming = RecruitsClaim.fromNBT(this.claimNBT);
+        if (incoming == null) return;
+
+        // Resolve the authoritative claim by UUID — never trust the client's NBT copy for
+        // ownership. Without this, any client could craft a packet (claim UUIDs are broadcast to
+        // everyone) and delete ANY faction's claim.
+        RecruitsClaim claim = null;
+        for (RecruitsClaim c : ClaimEvents.recruitsClaimManager.getAllClaims()) {
+            if (c.getUUID().equals(incoming.getUUID())) { claim = c; break; }
+        }
+        if (claim == null) return;
+
+        // Only a member of the owning faction may delete its claim.
+        if (sender.getTeam() == null || !sender.getTeam().getName().equals(claim.getOwnerFactionStringID())) return;
 
         ClaimEvents.recruitsClaimManager.removeClaim(claim);
-        ClaimEvents.recruitsClaimManager.broadcastClaimsToAll((ServerLevel) context.getSender().getCommandSenderWorld());
+        ClaimEvents.recruitsClaimManager.broadcastClaimsToAll(sender.serverLevel());
     }
     public MessageDeleteClaim fromBytes(FriendlyByteBuf buf) {
         this.claimNBT = buf.readNbt();

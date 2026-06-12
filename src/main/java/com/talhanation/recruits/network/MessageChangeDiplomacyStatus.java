@@ -5,7 +5,7 @@ import com.talhanation.recruits.world.RecruitsDiplomacyManager;
 import com.talhanation.recruits.world.RecruitsFaction;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -29,10 +29,15 @@ public class MessageChangeDiplomacyStatus implements Message<MessageChangeDiplom
     }
 
     public void executeServerSide(NetworkEvent.Context context){
+        ServerPlayer sender = context.getSender();
+        if (sender == null) return;
+
+        // Only a member of ownTeam may change ownTeam's diplomacy. Without this check any client
+        // could craft a packet and set war/alliance between arbitrary factions it isn't part of.
+        if (sender.getTeam() == null || !sender.getTeam().getName().equals(ownTeam)) return;
+
         RecruitsDiplomacyManager.DiplomacyStatus status = RecruitsDiplomacyManager.DiplomacyStatus.fromByte(this.status);
-
-        FactionEvents.recruitsDiplomacyManager.setRelation(ownTeam, otherTeam, status, (ServerLevel) context.getSender().getCommandSenderWorld());
-
+        FactionEvents.recruitsDiplomacyManager.setRelation(ownTeam, otherTeam, status, sender.serverLevel());
     }
     public MessageChangeDiplomacyStatus fromBytes(FriendlyByteBuf buf) {
         this.ownTeam = buf.readUtf();
