@@ -279,39 +279,212 @@ public class SettlementBuilder {
         return true;
     }
 
+    // Procedurally builds a simple-but-distinct structure per type (no .nbt template needed):
+    // towers, huts, walls, gates, farms, wells, pavilions — instead of one identical cobblestone box.
     private static void placePlaceholder(ServerLevel level, BlockPos pos, SettlementStructureType type, int rotationIndex) {
         int sizeX = (rotationIndex == 1 || rotationIndex == 3) ? type.getSizeZ() : type.getSizeX();
         int sizeZ = (rotationIndex == 1 || rotationIndex == 3) ? type.getSizeX() : type.getSizeZ();
-        int avgY = getAverageHeight(level, pos, sizeX, sizeZ);
+        int y = getAverageHeight(level, pos, sizeX, sizeZ);
+        int x = pos.getX();
+        int z = pos.getZ();
 
-        BlockState wallBlock = Blocks.COBBLESTONE.defaultBlockState();
-        BlockState floorBlock = Blocks.OAK_PLANKS.defaultBlockState();
-
-        // Floor
-        for (int dx = 0; dx < sizeX; dx++) {
-            for (int dz = 0; dz < sizeZ; dz++) {
-                level.setBlock(new BlockPos(pos.getX() + dx, avgY, pos.getZ() + dz), floorBlock, 2);
-            }
+        switch (type) {
+            case WATCHTOWER, CORNER_TOWER ->
+                    buildTower(level, x, y, z, sizeX, sizeZ, type.getSizeY());
+            case WALL_SEGMENT ->
+                    buildWall(level, x, y, z, sizeX, sizeZ,
+                            Blocks.COBBLESTONE.defaultBlockState(), Blocks.COBBLESTONE_WALL.defaultBlockState());
+            case GATE ->
+                    buildGate(level, x, y, z, sizeX, sizeZ);
+            case FARM ->
+                    buildFarm(level, x, y, z, sizeX, sizeZ);
+            case WELL ->
+                    buildWell(level, x, y, z, sizeX, sizeZ);
+            case MARKET, STABLES ->
+                    buildPavilion(level, x, y, z, sizeX, sizeZ, type == SettlementStructureType.STABLES);
+            case TOWN_HALL ->
+                    buildHut(level, x, y, z, sizeX, sizeZ, Blocks.STONE_BRICKS.defaultBlockState(),
+                            Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.SPRUCE_LOG.defaultBlockState(), type.getSizeY());
+            case BARRACKS ->
+                    buildHut(level, x, y, z, sizeX, sizeZ, Blocks.COBBLESTONE.defaultBlockState(),
+                            Blocks.STONE_BRICKS.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), type.getSizeY());
+            case FORGE ->
+                    buildHut(level, x, y, z, sizeX, sizeZ, Blocks.STONE_BRICKS.defaultBlockState(),
+                            Blocks.COBBLESTONE.defaultBlockState(), Blocks.STONE_BRICKS.defaultBlockState(), type.getSizeY());
+            default -> // HOUSE
+                    buildHut(level, x, y, z, sizeX, sizeZ, Blocks.OAK_PLANKS.defaultBlockState(),
+                            Blocks.OAK_PLANKS.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), type.getSizeY());
         }
+    }
 
-        // Walls (1 block high on edges)
-        for (int dx = 0; dx < sizeX; dx++) {
-            for (int dz = 0; dz < sizeZ; dz++) {
-                if (dx == 0 || dx == sizeX - 1 || dz == 0 || dz == sizeZ - 1) {
-                    level.setBlock(new BlockPos(pos.getX() + dx, avgY + 1, pos.getZ() + dz), wallBlock, 2);
+    // ---- Procedural structure builders ----
+
+    private static void buildHut(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ,
+                                 BlockState wall, BlockState floor, BlockState frame, int sizeY) {
+        int h = Math.max(3, Math.min(sizeY, 5));
+        fillRect(level, x, y, z, sizeX, sizeZ, floor);
+        for (int dy = 1; dy <= h; dy++) {
+            for (int dx = 0; dx < sizeX; dx++) {
+                for (int dz = 0; dz < sizeZ; dz++) {
+                    if (dx != 0 && dx != sizeX - 1 && dz != 0 && dz != sizeZ - 1) continue;
+                    boolean corner = (dx == 0 || dx == sizeX - 1) && (dz == 0 || dz == sizeZ - 1);
+                    level.setBlock(new BlockPos(x + dx, y + dy, z + dz), corner ? frame : wall, 2);
                 }
             }
         }
+        // Door (front-centre)
+        int doorX = x + sizeX / 2;
+        setAir(level, doorX, y + 1, z);
+        setAir(level, doorX, y + 2, z);
+        // Windows
+        BlockState glass = Blocks.GLASS_PANE.defaultBlockState();
+        int wy = y + 2;
+        if (sizeZ >= 3) {
+            level.setBlock(new BlockPos(x, wy, z + sizeZ / 2), glass, 2);
+            level.setBlock(new BlockPos(x + sizeX - 1, wy, z + sizeZ / 2), glass, 2);
+        }
+        if (sizeX >= 5) level.setBlock(new BlockPos(x + sizeX / 2, wy, z + sizeZ - 1), glass, 2);
+        // Peaked roof
+        buildPeakRoof(level, x, y + h + 1, z, sizeX, sizeZ, frame);
+    }
 
-        // Corner pillars for non-tiny structures
-        if (sizeX >= 5 && sizeZ >= 5) {
-            for (int dy = 2; dy < Math.min(type.getSizeY(), 4); dy++) {
-                level.setBlock(new BlockPos(pos.getX(), avgY + dy, pos.getZ()), wallBlock, 2);
-                level.setBlock(new BlockPos(pos.getX() + sizeX - 1, avgY + dy, pos.getZ()), wallBlock, 2);
-                level.setBlock(new BlockPos(pos.getX(), avgY + dy, pos.getZ() + sizeZ - 1), wallBlock, 2);
-                level.setBlock(new BlockPos(pos.getX() + sizeX - 1, avgY + dy, pos.getZ() + sizeZ - 1), wallBlock, 2);
+    private static void buildTower(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ, int sizeY) {
+        int h = Math.max(6, Math.min(sizeY, 12));
+        BlockState stone = Blocks.STONE_BRICKS.defaultBlockState();
+        BlockState band = Blocks.COBBLESTONE.defaultBlockState();
+        fillRect(level, x, y, z, sizeX, sizeZ, stone);
+        for (int dy = 1; dy <= h; dy++) {
+            for (int dx = 0; dx < sizeX; dx++) {
+                for (int dz = 0; dz < sizeZ; dz++) {
+                    if (dx != 0 && dx != sizeX - 1 && dz != 0 && dz != sizeZ - 1) continue;
+                    level.setBlock(new BlockPos(x + dx, y + dy, z + dz), (dy % 4 == 0) ? band : stone, 2);
+                }
             }
         }
+        // Arrow-slit windows near the top
+        int wy = y + h - 1;
+        if (sizeZ >= 3) { setAir(level, x, wy, z + sizeZ / 2); setAir(level, x + sizeX - 1, wy, z + sizeZ / 2); }
+        if (sizeX >= 3) { setAir(level, x + sizeX / 2, wy, z); setAir(level, x + sizeX / 2, wy, z + sizeZ - 1); }
+        // Crenellated battlement + lantern
+        int top = y + h + 1;
+        for (int dx = 0; dx < sizeX; dx++) {
+            for (int dz = 0; dz < sizeZ; dz++) {
+                if (dx != 0 && dx != sizeX - 1 && dz != 0 && dz != sizeZ - 1) continue;
+                if ((dx + dz) % 2 == 0) level.setBlock(new BlockPos(x + dx, top, z + dz), stone, 2);
+            }
+        }
+        level.setBlock(new BlockPos(x + sizeX / 2, top, z + sizeZ / 2), Blocks.LANTERN.defaultBlockState(), 2);
+    }
+
+    private static void buildWall(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ, BlockState body, BlockState cap) {
+        for (int dx = 0; dx < sizeX; dx++) {
+            for (int dz = 0; dz < sizeZ; dz++) {
+                level.setBlock(new BlockPos(x + dx, y + 1, z + dz), body, 2);
+                level.setBlock(new BlockPos(x + dx, y + 2, z + dz), body, 2);
+                level.setBlock(new BlockPos(x + dx, y + 3, z + dz), cap, 2);
+            }
+        }
+    }
+
+    private static void buildGate(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ) {
+        BlockState stone = Blocks.STONE_BRICKS.defaultBlockState();
+        int h = 4;
+        for (int dz = 0; dz < sizeZ; dz++) {
+            for (int dy = 1; dy <= h; dy++) {
+                level.setBlock(new BlockPos(x, y + dy, z + dz), stone, 2);
+                level.setBlock(new BlockPos(x + sizeX - 1, y + dy, z + dz), stone, 2);
+            }
+        }
+        // Lintel across the top — gateway opening between pillars stays open
+        for (int dx = 0; dx < sizeX; dx++)
+            for (int dz = 0; dz < sizeZ; dz++)
+                level.setBlock(new BlockPos(x + dx, y + h, z + dz), stone, 2);
+    }
+
+    private static void buildFarm(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ) {
+        BlockState farmland = Blocks.FARMLAND.defaultBlockState();
+        BlockState wheat = Blocks.WHEAT.defaultBlockState();
+        BlockState water = Blocks.WATER.defaultBlockState();
+        BlockState fence = Blocks.OAK_FENCE.defaultBlockState();
+        BlockState path = Blocks.DIRT_PATH.defaultBlockState();
+        for (int dx = 0; dx < sizeX; dx++) {
+            for (int dz = 0; dz < sizeZ; dz++) {
+                BlockPos ground = new BlockPos(x + dx, y, z + dz);
+                if (dx == 0 || dx == sizeX - 1 || dz == 0 || dz == sizeZ - 1) {
+                    level.setBlock(ground, path, 2);
+                    level.setBlock(new BlockPos(x + dx, y + 1, z + dz), fence, 2);
+                } else if (dz == sizeZ / 2) {
+                    level.setBlock(ground, water, 2); // irrigation channel
+                } else {
+                    level.setBlock(ground, farmland, 2);
+                    level.setBlock(new BlockPos(x + dx, y + 1, z + dz), wheat, 2);
+                }
+            }
+        }
+    }
+
+    private static void buildWell(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ) {
+        BlockState stone = Blocks.COBBLESTONE.defaultBlockState();
+        BlockState fence = Blocks.OAK_FENCE.defaultBlockState();
+        BlockState slab = Blocks.OAK_SLAB.defaultBlockState();
+        int cx = x + sizeX / 2, cz = z + sizeZ / 2;
+        for (int dx = 0; dx < sizeX; dx++)
+            for (int dz = 0; dz < sizeZ; dz++)
+                if (dx == 0 || dx == sizeX - 1 || dz == 0 || dz == sizeZ - 1)
+                    level.setBlock(new BlockPos(x + dx, y + 1, z + dz), stone, 2);
+        level.setBlock(new BlockPos(cx, y, cz), stone, 2);
+        level.setBlock(new BlockPos(cx, y + 1, cz), Blocks.WATER.defaultBlockState(), 2);
+        int[][] corners = {{0, 0}, {sizeX - 1, 0}, {0, sizeZ - 1}, {sizeX - 1, sizeZ - 1}};
+        for (int[] c : corners)
+            for (int dy = 2; dy <= 3; dy++)
+                level.setBlock(new BlockPos(x + c[0], y + dy, z + c[1]), fence, 2);
+        for (int dx = 0; dx < sizeX; dx++)
+            for (int dz = 0; dz < sizeZ; dz++)
+                level.setBlock(new BlockPos(x + dx, y + 4, z + dz), slab, 2);
+    }
+
+    private static void buildPavilion(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ, boolean stables) {
+        BlockState floor = Blocks.OAK_PLANKS.defaultBlockState();
+        BlockState post = Blocks.OAK_LOG.defaultBlockState();
+        BlockState roof = (stables ? Blocks.SPRUCE_PLANKS : Blocks.OAK_PLANKS).defaultBlockState();
+        int h = 3;
+        fillRect(level, x, y, z, sizeX, sizeZ, floor);
+        int[][] corners = {{0, 0}, {sizeX - 1, 0}, {0, sizeZ - 1}, {sizeX - 1, sizeZ - 1}};
+        for (int[] c : corners)
+            for (int dy = 1; dy <= h; dy++)
+                level.setBlock(new BlockPos(x + c[0], y + dy, z + c[1]), post, 2);
+        for (int dx = 0; dx < sizeX; dx++)
+            for (int dz = 0; dz < sizeZ; dz++)
+                level.setBlock(new BlockPos(x + dx, y + h + 1, z + dz), roof, 2);
+        if (stables) {
+            for (int dx = 1; dx < sizeX - 1; dx++)
+                level.setBlock(new BlockPos(x + dx, y + 1, z + 1), Blocks.OAK_FENCE.defaultBlockState(), 2);
+        }
+    }
+
+    // Stepped/peaked roof from full blocks — reads as a roof without stair-facing logic.
+    private static void buildPeakRoof(ServerLevel level, int x, int yTop, int z, int sizeX, int sizeZ, BlockState roof) {
+        int layers = Math.min(sizeX, sizeZ) / 2 + 1;
+        for (int i = 0; i < layers; i++) {
+            int x0 = x + i, x1 = x + sizeX - 1 - i;
+            int z0 = z + i, z1 = z + sizeZ - 1 - i;
+            if (x0 > x1 || z0 > z1) break;
+            int yy = yTop + i;
+            for (int dx = x0; dx <= x1; dx++)
+                for (int dz = z0; dz <= z1; dz++)
+                    if (dx == x0 || dx == x1 || dz == z0 || dz == z1)
+                        level.setBlock(new BlockPos(dx, yy, dz), roof, 2);
+        }
+    }
+
+    private static void fillRect(ServerLevel level, int x, int y, int z, int sizeX, int sizeZ, BlockState state) {
+        for (int dx = 0; dx < sizeX; dx++)
+            for (int dz = 0; dz < sizeZ; dz++)
+                level.setBlock(new BlockPos(x + dx, y, z + dz), state, 2);
+    }
+
+    private static void setAir(ServerLevel level, int x, int y, int z) {
+        level.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2);
     }
 
     private static int getAverageHeight(ServerLevel level, BlockPos pos, int sizeX, int sizeZ) {
