@@ -358,9 +358,18 @@ public class NpcFactionAIManager {
                 if (hasAllyAtWarWith(faction, other, allFactions)) warChance *= 1.5;
 
                 if (level.random.nextDouble() < warChance) {
+                    // Relations are mutual: set BOTH directions (matches RecruitEvents,
+                    // RecruitsAdminCommands and treaty handling). getRelation() is directional, so
+                    // a one-sided set leaves the other faction seeing NEUTRAL — it can't retaliate
+                    // or counter-siege and the diplomacy GUI shows an inconsistent state. The first
+                    // call already notifies both teams, so the reverse is set with notify=false.
                     FactionEvents.recruitsDiplomacyManager.setRelation(
                             faction.getStringID(), other.getStringID(),
                             RecruitsDiplomacyManager.DiplomacyStatus.ENEMY, level, true
+                    );
+                    FactionEvents.recruitsDiplomacyManager.setRelation(
+                            other.getStringID(), faction.getStringID(),
+                            RecruitsDiplomacyManager.DiplomacyStatus.ENEMY, level, false
                     );
                     Main.LOGGER.info("NPC Faction '{}' declared war on '{}'!",
                             faction.getTeamDisplayName(), other.getTeamDisplayName());
@@ -371,9 +380,14 @@ public class NpcFactionAIManager {
             if (currentRelation == RecruitsDiplomacyManager.DiplomacyStatus.NEUTRAL
                     && other.isNpcFaction() && shareCommonEnemy(faction, other, allFactions)) {
                 if (level.random.nextDouble() < RecruitsServerConfig.NpcAllianceChance.get()) {
+                    // Mutual — set both directions (see war block above).
                     FactionEvents.recruitsDiplomacyManager.setRelation(
                             faction.getStringID(), other.getStringID(),
                             RecruitsDiplomacyManager.DiplomacyStatus.ALLY, level, true
+                    );
+                    FactionEvents.recruitsDiplomacyManager.setRelation(
+                            other.getStringID(), faction.getStringID(),
+                            RecruitsDiplomacyManager.DiplomacyStatus.ALLY, level, false
                     );
                     Main.LOGGER.info("NPC Factions '{}' and '{}' formed an alliance!",
                             faction.getTeamDisplayName(), other.getTeamDisplayName());
