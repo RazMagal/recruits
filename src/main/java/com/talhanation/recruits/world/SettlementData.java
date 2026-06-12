@@ -6,6 +6,7 @@ import net.minecraft.nbt.ListTag;
 
 import javax.annotation.Nullable;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 public class SettlementData {
@@ -79,43 +80,45 @@ public class SettlementData {
         return getCountOf(type) < type.getMaxPerSettlement();
     }
 
+    // Build priority per tier: row index = tier, each row in placement-priority order.
+    private static final SettlementStructureType[][] BUILD_PRIORITIES = {
+        // Tier 0
+        { SettlementStructureType.TOWN_HALL, SettlementStructureType.HOUSE, SettlementStructureType.FARM, SettlementStructureType.WELL },
+        // Tier 1
+        { SettlementStructureType.BARRACKS, SettlementStructureType.WALL_SEGMENT, SettlementStructureType.WATCHTOWER, SettlementStructureType.MARKET },
+        // Tier 2
+        { SettlementStructureType.GATE, SettlementStructureType.CORNER_TOWER, SettlementStructureType.FORGE, SettlementStructureType.STABLES }
+    };
+
+    /**
+     * Full ordered list of currently-buildable structure types, in placement priority:
+     * per tier (low to high), unbuilt types first (priority order), then partially-built
+     * types by ascending fill ratio. The builder walks this whole list and places the first
+     * candidate that fits, so a single un-placeable type no longer stalls all construction.
+     */
+    public List<SettlementStructureType> getBuildOrder() {
+        int maxIndex = Math.min(getTier(), BUILD_PRIORITIES.length - 1);
+        List<SettlementStructureType> order = new ArrayList<>();
+        for (int t = 0; t <= maxIndex; t++) {
+            // Unbuilt buildable types first, in priority order
+            for (SettlementStructureType type : BUILD_PRIORITIES[t]) {
+                if (canBuild(type) && getCountOf(type) == 0) order.add(type);
+            }
+            // Then partially-built buildable types, lowest fill ratio first (most room to grow)
+            List<SettlementStructureType> partial = new ArrayList<>();
+            for (SettlementStructureType type : BUILD_PRIORITIES[t]) {
+                if (canBuild(type) && getCountOf(type) > 0) partial.add(type);
+            }
+            partial.sort(Comparator.comparingDouble(type -> (double) getCountOf(type) / type.getMaxPerSettlement()));
+            order.addAll(partial);
+        }
+        return order;
+    }
+
     @Nullable
     public SettlementStructureType getNextToBuild() {
-        int tier = getTier();
-
-        // Priority order per tier: fill required structures first, then optional
-        SettlementStructureType[][] priorities = {
-            // Tier 0 priorities
-            { SettlementStructureType.TOWN_HALL, SettlementStructureType.HOUSE, SettlementStructureType.FARM, SettlementStructureType.WELL },
-            // Tier 1 priorities
-            { SettlementStructureType.BARRACKS, SettlementStructureType.WALL_SEGMENT, SettlementStructureType.WATCHTOWER, SettlementStructureType.MARKET },
-            // Tier 2 priorities
-            { SettlementStructureType.GATE, SettlementStructureType.CORNER_TOWER, SettlementStructureType.FORGE, SettlementStructureType.STABLES }
-        };
-
-        // Round-robin: prioritize unbuilt types first, then lowest fill ratio
-        int maxIndex = Math.min(tier, priorities.length - 1);
-        for (int t = 0; t <= maxIndex; t++) {
-            // First pass: any type not yet built at all
-            for (SettlementStructureType type : priorities[t]) {
-                if (canBuild(type) && getCountOf(type) == 0) return type;
-            }
-            // Second pass: pick type with lowest fill ratio (most room to grow)
-            SettlementStructureType best = null;
-            double bestRatio = Double.MAX_VALUE;
-            for (SettlementStructureType type : priorities[t]) {
-                if (canBuild(type)) {
-                    double ratio = (double) getCountOf(type) / type.getMaxPerSettlement();
-                    if (ratio < bestRatio) {
-                        bestRatio = ratio;
-                        best = type;
-                    }
-                }
-            }
-            if (best != null) return best;
-        }
-
-        return null;
+        List<SettlementStructureType> order = getBuildOrder();
+        return order.isEmpty() ? null : order.get(0);
     }
 
     public CompoundTag toNBT() {

@@ -27,15 +27,27 @@ public class SettlementBuilder {
         SettlementData data = faction.getSettlementData();
         if (data.getStructures().size() >= RecruitsServerConfig.NpcFactionMaxStructures.get()) return false;
 
-        SettlementStructureType nextType = data.getNextToBuild();
-        if (nextType == null) return false;
-
         BlockPos center = faction.getVillageCenter();
         if (center == null) return false;
 
-        BlockPos placementPos = findPlacementPosition(level, center, nextType, data, claim);
+        // Walk the full priority-ordered build list and place the first candidate that fits.
+        // Falling through to lower-priority types prevents one un-placeable structure (e.g. a
+        // wall segment with no suitable boundary terrain) from stalling all construction.
+        List<SettlementStructureType> buildOrder = data.getBuildOrder();
+        if (buildOrder.isEmpty()) return false;
+
+        SettlementStructureType nextType = null;
+        BlockPos placementPos = null;
+        for (SettlementStructureType candidate : buildOrder) {
+            BlockPos pos = findPlacementPosition(level, center, candidate, data, claim);
+            if (pos != null) {
+                nextType = candidate;
+                placementPos = pos;
+                break;
+            }
+        }
         if (placementPos == null) {
-            Main.LOGGER.debug("NPC Faction '{}': no suitable position for {}.", faction.getTeamDisplayName(), nextType.name());
+            Main.LOGGER.debug("NPC Faction '{}': no suitable position for any buildable structure this cycle.", faction.getTeamDisplayName());
             return false;
         }
 
