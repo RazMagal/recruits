@@ -6,6 +6,9 @@ import com.talhanation.recruits.config.RecruitsServerConfig;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
+import net.minecraft.world.entity.ai.village.poi.PoiRecord;
+import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
@@ -345,7 +348,17 @@ public class SettlementBuilder {
         // Register town hall at center
         data.addStructure(new SettlementStructure(SettlementStructureType.TOWN_HALL, center, 0, tick));
 
-        // Scan for vanilla village indicators
+        // Primary: register buildings from vanilla POIs (homes -> houses, farmer workstations ->
+        // farms). This reflects the real village instead of a handful of scanned marker blocks.
+        if (registerStructuresFromPoi(level, data, center, tick)) {
+            Main.LOGGER.info("NPC Faction '{}' registered {} houses and {} farms from village POIs.",
+                    faction.getTeamDisplayName(),
+                    data.getCountOf(SettlementStructureType.HOUSE),
+                    data.getCountOf(SettlementStructureType.FARM));
+            return;
+        }
+
+        // Fallback: scan for vanilla village indicators by block (no POIs registered nearby)
         int housesFound = 0;
         int farmsFound = 0;
 
@@ -379,6 +392,30 @@ public class SettlementBuilder {
 
         Main.LOGGER.info("NPC Faction '{}' registered {} houses and {} farms from vanilla village.",
                 faction.getTeamDisplayName(), housesFound, farmsFound);
+    }
+
+    // Register houses (from bed/home POIs) and farms (from farmer workstation POIs) using vanilla
+    // village POI data. Returns false if no POIs were found so the caller can fall back to a block scan.
+    private static boolean registerStructuresFromPoi(ServerLevel level, SettlementData data, BlockPos center, long tick) {
+        int radius = 6 * 16;
+        PoiManager poi = level.getPoiManager();
+        List<BlockPos> homes = poi.getInRange(h -> h.is(PoiTypes.HOME), center, radius, PoiManager.Occupancy.ANY)
+                .map(PoiRecord::getPos).toList();
+        List<BlockPos> farms = poi.getInRange(h -> h.is(PoiTypes.FARMER), center, radius, PoiManager.Occupancy.ANY)
+                .map(PoiRecord::getPos).toList();
+        if (homes.isEmpty() && farms.isEmpty()) return false;
+
+        int houseMax = SettlementStructureType.HOUSE.getMaxPerSettlement();
+        for (BlockPos pos : homes) {
+            if (data.getCountOf(SettlementStructureType.HOUSE) >= houseMax) break;
+            data.addStructure(new SettlementStructure(SettlementStructureType.HOUSE, pos, 0, tick));
+        }
+        int farmMax = SettlementStructureType.FARM.getMaxPerSettlement();
+        for (BlockPos pos : farms) {
+            if (data.getCountOf(SettlementStructureType.FARM) >= farmMax) break;
+            data.addStructure(new SettlementStructure(SettlementStructureType.FARM, pos, 0, tick));
+        }
+        return true;
     }
 
     private static boolean isBed(BlockState state) {

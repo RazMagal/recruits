@@ -15,6 +15,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -237,6 +238,13 @@ public class NpcFactionAIManager {
     }
 
     private Set<ChunkPos> scanVillageFootprint(ServerLevel level, BlockPos center) {
+        // Primary: derive the real village footprint from vanilla POI data (beds, workstations,
+        // meeting point/bell). PoiManager is how Minecraft actually tracks a village, so this
+        // captures the WHOLE settlement instead of the few blocks a coarse scan happens to hit.
+        Set<ChunkPos> poiChunks = scanVillagePoiChunks(level, center);
+        if (!poiChunks.isEmpty()) return poiChunks;
+
+        // Fallback (no POIs nearby — e.g. a player-built "village"): coarse block scan.
         Set<ChunkPos> chunks = new HashSet<>();
         int scanRadius = 5 * 16; // 5 chunks in blocks
 
@@ -259,6 +267,17 @@ public class NpcFactionAIManager {
                 }
             }
         }
+        return chunks;
+    }
+
+    // Collect chunks of every vanilla POI (homes/beds, workstations, meeting point/bell) around the
+    // center — the actual village footprint as Minecraft itself tracks it.
+    private Set<ChunkPos> scanVillagePoiChunks(ServerLevel level, BlockPos center) {
+        Set<ChunkPos> chunks = new HashSet<>();
+        int poiRadius = 6 * 16; // ~6 chunks; covers a full vanilla village
+        level.getPoiManager()
+                .getInRange(holder -> true, center, poiRadius, PoiManager.Occupancy.ANY)
+                .forEach(record -> chunks.add(new ChunkPos(record.getPos())));
         return chunks;
     }
 
