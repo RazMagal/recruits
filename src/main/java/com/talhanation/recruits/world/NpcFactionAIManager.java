@@ -344,7 +344,12 @@ public class NpcFactionAIManager {
                 boolean targetIsPlayer = !other.isNpcFaction();
                 if (targetIsPlayer) {
                     if (!RecruitsServerConfig.NpcAggressionTowardPlayers.get()) continue;
-                    if (other.getMilitaryStrength() < RecruitsServerConfig.NpcMinPlayerStrengthForWar.get()) continue;
+                    // Player factions never run updateMilitaryStrength() (it only iterates NPC
+                    // factions and requires a village center), so their militaryStrength stays 0
+                    // and this gate would always pass -> NPCs could never declare war on a player.
+                    // Measure player-faction strength from faction bookkeeping (recruits + players).
+                    int playerStrength = other.getNPCs() + other.getPlayers();
+                    if (playerStrength < RecruitsServerConfig.NpcMinPlayerStrengthForWar.get()) continue;
                 }
 
                 double warChance = targetIsPlayer
