@@ -4,6 +4,7 @@ import com.talhanation.recruits.RecruitEvents;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.network.NetworkEvent;
 
@@ -30,11 +31,13 @@ public class MessagePromoteRecruit implements Message<MessagePromoteRecruit> {
     }
 
     public void executeServerSide(NetworkEvent.Context context){
-        Objects.requireNonNull(context.getSender()).getCommandSenderWorld().getEntitiesOfClass(
+        ServerPlayer player = Objects.requireNonNull(context.getSender());
+        // Only the recruit's owner may promote/rename it.
+        player.getCommandSenderWorld().getEntitiesOfClass(
                 AbstractRecruitEntity.class,
-                context.getSender().getBoundingBox().inflate(16D),
-                livingEntity -> livingEntity.getUUID().equals(this.recruit)
-        ).forEach((recruit) -> RecruitEvents.promoteRecruit(recruit, profession, name, context.getSender()));
+                player.getBoundingBox().inflate(16D),
+                livingEntity -> livingEntity.getUUID().equals(this.recruit) && player.getUUID().equals(livingEntity.getOwnerUUID())
+        ).forEach((recruit) -> RecruitEvents.promoteRecruit(recruit, profession, name, player));
 
     }
     public MessagePromoteRecruit fromBytes(FriendlyByteBuf buf) {

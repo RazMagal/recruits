@@ -32,11 +32,14 @@ public class MessageAssignRecruitToPlayer implements Message<MessageAssignRecrui
 
     public void executeServerSide(NetworkEvent.Context context) {
         ServerPlayer serverPlayer = context.getSender();
-        List<AbstractRecruitEntity> list = Objects.requireNonNull(context.getSender()).getCommandSenderWorld().getEntitiesOfClass(AbstractRecruitEntity.class, context.getSender().getBoundingBox().inflate(64.0D));
-        ServerLevel serverLevel = (ServerLevel) serverPlayer.getCommandSenderWorld();
+        if (serverPlayer == null) return;
+        ServerLevel serverLevel = serverPlayer.serverLevel();
+        List<AbstractRecruitEntity> list = serverPlayer.getCommandSenderWorld().getEntitiesOfClass(AbstractRecruitEntity.class, serverPlayer.getBoundingBox().inflate(64.0D));
 
         for (AbstractRecruitEntity recruit : list) {
-            if(recruit.getUUID().equals(this.recruit)){
+            // Only the current owner may reassign a recruit — otherwise any nearby player could
+            // steal recruits by assigning them to themselves (range is a generous 64 blocks).
+            if(recruit.getUUID().equals(this.recruit) && serverPlayer.getUUID().equals(recruit.getOwnerUUID())){
                 recruit.assignToPlayer(newOwner, null);
                 FactionEvents.notifyPlayer(serverLevel, new RecruitsPlayerInfo(newOwner, ""), 0, serverPlayer.getName().getString());
                 break;

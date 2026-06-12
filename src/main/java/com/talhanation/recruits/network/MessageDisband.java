@@ -29,11 +29,13 @@ public class MessageDisband implements Message<MessageDisband> {
 
     public void executeServerSide(NetworkEvent.Context context) {
         ServerPlayer player = Objects.requireNonNull(context.getSender());
+        // Only the recruit's owner may disband it. Without the owner check any player could disband
+        // another player's (or an enemy faction's) recruits just by standing within 16 blocks.
         player.getCommandSenderWorld().getEntitiesOfClass(
                 AbstractRecruitEntity.class,
                 player.getBoundingBox().inflate(16D),
-                (recruit) -> recruit.getUUID().equals(this.recruit)
-        ).forEach((recruit) -> recruit.disband(context.getSender(), keepTeam, true));
+                (recruit) -> recruit.getUUID().equals(this.recruit) && player.getUUID().equals(recruit.getOwnerUUID())
+        ).forEach((recruit) -> recruit.disband(player, keepTeam, true));
     }
 
     public MessageDisband fromBytes(FriendlyByteBuf buf) {
