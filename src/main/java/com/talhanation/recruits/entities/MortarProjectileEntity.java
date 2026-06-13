@@ -55,7 +55,9 @@ public class MortarProjectileEntity extends ThrowableItemProjectile {
     }
 
     private void explode() {
-        this.level().explode(this, this.getX(), this.getY(), this.getZ(), 3.0F, Level.ExplosionInteraction.TNT);
+        // MOB interaction honors the mobGriefing gamerule (no terrain damage when it's off), so
+        // autonomous NPC mortar fire can't grief builds. Mirrors the rocket explosion fix.
+        this.level().explode(this, this.getX(), this.getY(), this.getZ(), 3.0F, Level.ExplosionInteraction.MOB);
     }
 
     @Override

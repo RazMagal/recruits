@@ -14,8 +14,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.TntBlock;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.EnumSet;
@@ -27,6 +27,7 @@ public class SaboteurPlaceTNTGoal extends Goal {
     private BlockPos tntPlacedPos;
     private State state;
     private int stateTimer;
+    private boolean pendingDetonation = false;
 
     private static final int FUSE_TICKS = 80; // 4 seconds
 
@@ -182,13 +183,11 @@ public class SaboteurPlaceTNTGoal extends Goal {
 
         this.stateTimer--;
 
-        // Fuse done — detonate
+        // Fuse done — flee first, detonate once clear (see tickFleeing). Detonating here would
+        // catch the still-adjacent saboteur; the original relied on a real TNT entity's own fuse.
         if (this.stateTimer <= 0) {
-            if (this.saboteur.level().getBlockState(this.tntPlacedPos).is(Blocks.TNT)) {
-                TntBlock.explode(this.saboteur.level(), this.tntPlacedPos);
-                this.saboteur.level().removeBlock(this.tntPlacedPos, false);
-            }
             this.saboteur.setShiftKeyDown(false);
+            this.pendingDetonation = true;
             this.state = State.FLEEING;
             this.stateTimer = 100;
             flee();
@@ -197,9 +196,26 @@ public class SaboteurPlaceTNTGoal extends Goal {
 
     private void tickFleeing() {
         this.stateTimer--;
+        // Detonate once the saboteur has had ~50 ticks to get clear of the blast.
+        if (this.pendingDetonation && this.stateTimer <= 50) {
+            detonate();
+            this.pendingDetonation = false;
+        }
         if (this.stateTimer % 20 == 0) {
             flee();
         }
+    }
+
+    private void detonate() {
+        if (this.tntPlacedPos == null) return;
+        Level level = this.saboteur.level();
+        if (level.getBlockState(this.tntPlacedPos).is(Blocks.TNT)) {
+            level.removeBlock(this.tntPlacedPos, false);
+        }
+        // MOB-type explosion respects the mobGriefing gamerule (no terrain damage when it's off),
+        // unlike a real PrimedTnt which always destroys blocks. Still damages nearby entities.
+        level.explode(this.saboteur, this.tntPlacedPos.getX() + 0.5, this.tntPlacedPos.getY() + 0.5,
+                this.tntPlacedPos.getZ() + 0.5, 4.0F, Level.ExplosionInteraction.MOB);
     }
 
     private void flee() {
