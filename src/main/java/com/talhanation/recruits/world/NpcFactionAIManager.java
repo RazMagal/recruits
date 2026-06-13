@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 public class NpcFactionAIManager {
 
@@ -477,6 +478,17 @@ public class NpcFactionAIManager {
 
     private void evaluateOffensive(ServerLevel level, RecruitsFaction faction) {
         if (faction.getVillageCenter() == null) return;
+
+        // One offensive at a time: if this faction already has a live attack commander anywhere,
+        // don't marshal another (the 200-block guard below only sees commanders still near home, so
+        // without this a new army was spawned every cycle once the previous one marched out). Clear
+        // the reference if the commander has died/despawned.
+        UUID activeCommander = faction.getActiveOffensiveCommander();
+        if (activeCommander != null) {
+            Entity existing = level.getEntity(activeCommander);
+            if (existing instanceof CommanderEntity && existing.isAlive()) return;
+            faction.setActiveOffensiveCommander(null);
+        }
 
         // Find enemy factions
         List<String> enemies = new ArrayList<>();

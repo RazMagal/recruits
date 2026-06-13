@@ -77,6 +77,11 @@ public class NpcOffensiveManager {
         level.addFreshEntity(commander);
         level.getScoreboard().addPlayerToTeam(commander.getStringUUID(), playerTeam);
 
+        // Record this as the faction's single active attack force so evaluateOffensive won't
+        // marshal another army while this one is still alive.
+        faction.setActiveOffensiveCommander(commander.getUUID());
+        FactionEvents.recruitsFactionManager.save(level);
+
         // Set waypoints — push in reverse order since it's a Stack (LIFO)
         // Second waypoint (center of enemy claim) pushed first
         ChunkPos claimCenter = targetClaim.getCenter();

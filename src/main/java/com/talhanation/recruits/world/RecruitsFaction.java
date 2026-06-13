@@ -15,6 +15,8 @@ public class RecruitsFaction {
     public String stringID;
     public String teamDisplayName;
     public UUID teamLeaderID;
+    @Nullable
+    public UUID activeOffensiveCommander; // the commander leading this faction's current attack (one at a time)
     public String teamLeaderName;
     public CompoundTag banner;
     public List<String> joinRequests = new ArrayList<>();
@@ -78,6 +80,15 @@ public class RecruitsFaction {
 
     public void setTeamLeaderID(UUID uuid) {
         teamLeaderID = uuid;
+    }
+
+    @Nullable
+    public UUID getActiveOffensiveCommander() {
+        return activeOffensiveCommander;
+    }
+
+    public void setActiveOffensiveCommander(@Nullable UUID uuid) {
+        this.activeOffensiveCommander = uuid;
     }
 
     public void setTeamLeaderName(String leaderName) {
@@ -234,6 +245,7 @@ public class RecruitsFaction {
         nbt.putString("teamName", this.stringID);
         nbt.putString("teamDisplayName", this.teamDisplayName);
         nbt.putUUID("teamLeaderID", this.teamLeaderID);
+        if (this.activeOffensiveCommander != null) nbt.putUUID("activeOffensiveCommander", this.activeOffensiveCommander);
         nbt.putString("teamLeaderName", this.teamLeaderName);
         nbt.put("banner", this.banner);
 
@@ -279,6 +291,7 @@ public class RecruitsFaction {
             team.setTeamDisplayName(nbt.getString("teamDisplayName"));
 
         team.setTeamLeaderID(nbt.getUUID("teamLeaderID"));
+        if (nbt.hasUUID("activeOffensiveCommander")) team.activeOffensiveCommander = nbt.getUUID("activeOffensiveCommander");
         team.setTeamLeaderName(nbt.getString("teamLeaderName"));
         team.setBanner(nbt.getCompound("banner"));
 
