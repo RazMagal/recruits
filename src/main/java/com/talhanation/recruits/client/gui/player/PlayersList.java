@@ -3,8 +3,8 @@ package com.talhanation.recruits.client.gui.player;
 import com.google.common.collect.Lists;
 import com.talhanation.recruits.client.ClientManager;
 import com.talhanation.recruits.client.gui.widgets.ListScreenListBase;
-import com.talhanation.recruits.world.RecruitsPlayerInfo;
 import com.talhanation.recruits.world.RecruitsFaction;
+import com.talhanation.recruits.world.RecruitsPlayerInfo;
 import net.minecraft.world.entity.player.Player;
 
 import java.util.*;
@@ -41,33 +41,74 @@ public class PlayersList extends ListScreenListBase<RecruitsPlayerEntry> {
     public void updateEntryList() {
         entries.clear();
 
-        for (RecruitsPlayerInfo player : ClientManager.onlinePlayers) {
-
-            if(includeSelf || !player.getUUID().equals(this.player.getUUID())){
-
-                switch (filterType){
-                    default -> {
-                        entries.add(new RecruitsPlayerEntry(screen, player));
+        switch (filterType) {
+            case SAME_TEAM -> {
+                if (ClientManager.ownFaction != null) {
+                    Set<UUID> onlineUUIDs = new HashSet<>();
+                    for (RecruitsPlayerInfo online : ClientManager.onlinePlayers) {
+                        onlineUUIDs.add(online.getUUID());
                     }
-                    case SAME_TEAM -> {
-                        RecruitsFaction recruitsFaction = player.getFaction();
+                    for (RecruitsPlayerInfo member : ClientManager.ownFaction.getMembers()) {
+                        if (includeSelf || !member.getUUID().equals(this.player.getUUID())) {
+                            member.setOnline(onlineUUIDs.contains(member.getUUID()));
+                            entries.add(new RecruitsPlayerEntry(screen, member));
+                        }
+                    }
+                }
+            }
+            case EMBARGO -> {
+                if (ClientManager.ownFaction != null) {
+                    String ownTeamID = ClientManager.ownFaction.getStringID();
 
-                        if(recruitsFaction != null && ClientManager.ownFaction != null && recruitsFaction.getStringID().equals(ClientManager.ownFaction.getStringID())){
-                            entries.add(new RecruitsPlayerEntry(screen, player));
+                    // collect embargoed UUIDs declared by our faction
+                    Set<UUID> embargoedUUIDs = new HashSet<>();
+                    for (Map.Entry<UUID, String> entry : ClientManager.embargoMap.entrySet()) {
+                        if (Arrays.asList(entry.getValue().split(",")).contains(ownTeamID)) {
+                            embargoedUUIDs.add(entry.getKey());
                         }
                     }
 
-                    case TEAM_JOIN_REQUEST -> {
-                        if(ClientManager.ownFaction != null && ClientManager.ownFaction.getJoinRequests().contains(player.getName())){
-                            entries.add(new RecruitsPlayerEntry(screen, player));
+                    // build UUID -> RecruitsPlayerInfo from all known faction members (online + offline)
+                    // create a new RecruitsPlayerInfo with the faction reference so the banner renders
+                    Map<UUID, RecruitsPlayerInfo> knownPlayers = new HashMap<>();
+                    for (RecruitsFaction faction : ClientManager.factions) {
+                        for (RecruitsPlayerInfo member : faction.getMembers()) {
+                            knownPlayers.put(member.getUUID(), new RecruitsPlayerInfo(member.getUUID(), member.getName(), faction));
                         }
                     }
 
-                    case ANY_TEAM -> {
-                        RecruitsFaction recruitsFaction = player.getFaction();
+                    // mark online status
+                    Set<UUID> onlineUUIDs = new HashSet<>();
+                    for (RecruitsPlayerInfo online : ClientManager.onlinePlayers) {
+                        onlineUUIDs.add(online.getUUID());
+                    }
 
-                        if(recruitsFaction != null){
-                            entries.add(new RecruitsPlayerEntry(screen, player));
+                    for (UUID embargoedUUID : embargoedUUIDs) {
+                        RecruitsPlayerInfo info = knownPlayers.get(embargoedUUID);
+                        if (info != null) {
+                            info.setOnline(onlineUUIDs.contains(embargoedUUID));
+                            entries.add(new RecruitsPlayerEntry(screen, info));
+                        }
+                    }
+                }
+            }
+            default -> {
+                for (RecruitsPlayerInfo playerInfo : ClientManager.onlinePlayers) {
+                    if (includeSelf || !playerInfo.getUUID().equals(this.player.getUUID())) {
+                        switch (filterType) {
+                            default -> entries.add(new RecruitsPlayerEntry(screen, playerInfo));
+
+                            case TEAM_JOIN_REQUEST -> {
+                                if (ClientManager.ownFaction != null && ClientManager.ownFaction.getJoinRequests().contains(playerInfo.getName())) {
+                                    entries.add(new RecruitsPlayerEntry(screen, playerInfo));
+                                }
+                            }
+
+                            case ANY_TEAM -> {
+                                if (playerInfo.getFaction() != null) {
+                                    entries.add(new RecruitsPlayerEntry(screen, playerInfo));
+                                }
+                            }
                         }
                     }
                 }
@@ -81,19 +122,17 @@ public class PlayersList extends ListScreenListBase<RecruitsPlayerEntry> {
         clearEntries();
         List<RecruitsPlayerEntry> filteredEntries = new ArrayList<>(entries);
         if (!filter.isEmpty()) {
-            filteredEntries.removeIf(playerEntry -> {
-                return playerEntry.getPlayerInfo() == null || !playerEntry.getPlayerInfo().getName().toLowerCase(Locale.ROOT).contains(filter);
-            });
+            filteredEntries.removeIf(playerEntry ->
+                    playerEntry.getPlayerInfo() == null || !playerEntry.getPlayerInfo().getName().toLowerCase(Locale.ROOT).contains(filter));
         }
 
         filteredEntries.sort((e1, e2) -> {
             if (!e1.getClass().equals(e2.getClass())) {
-                if (e1 instanceof RecruitsPlayerEntry) {
-                    return 1;
-                } else {
-                    return -1;
-                }
+                return e1 instanceof RecruitsPlayerEntry ? 1 : -1;
             }
+            boolean o1online = e1.getPlayerInfo() != null && e1.getPlayerInfo().isOnline();
+            boolean o2online = e2.getPlayerInfo() != null && e2.getPlayerInfo().isOnline();
+            if (o1online != o2online) return o1online ? -1 : 1;
             return volumeEntryToString(e1).compareToIgnoreCase(volumeEntryToString(e2));
         });
 
@@ -121,6 +160,7 @@ public class PlayersList extends ListScreenListBase<RecruitsPlayerEntry> {
         NONE,
         SAME_TEAM,
         TEAM_JOIN_REQUEST,
-        ANY_TEAM
+        ANY_TEAM,
+        EMBARGO
     }
 }

@@ -5,8 +5,8 @@ import com.talhanation.recruits.Main;
 import com.talhanation.recruits.RecruitEvents;
 import com.talhanation.recruits.client.ClientManager;
 import com.talhanation.recruits.client.gui.widgets.ScrollDropDownMenu;
-import com.talhanation.recruits.compat.SmallShips;
 import com.talhanation.recruits.compat.workers.IVillagerWorker;
+import com.talhanation.recruits.compat.smallships.SmallShips;
 import com.talhanation.recruits.entities.*;
 import com.talhanation.recruits.inventory.RecruitInventoryMenu;
 import com.talhanation.recruits.network.*;
@@ -110,7 +110,7 @@ public class RecruitInventoryScreen extends ScreenBase<RecruitInventoryMenu> {
         int zeroLeftPos = leftPos + 180;
         int zeroTopPos = topPos + 10;
         int topPosGab = 5;
-        this.canPromote = this.recruit.getXpLevel() >= 3;
+        this.canPromote = (this.recruit.getXpLevel() >= 3) || this.recruit instanceof IVillagerWorker;
 
         this.clearWidgets();
         //PASSIVE
@@ -314,8 +314,16 @@ public class RecruitInventoryScreen extends ScreenBase<RecruitInventoryMenu> {
                             this.minecraft.setScreen(new ScoutScreen(scout, getMinecraft().player));
                             return;
                         }
+                        else if(recruit instanceof SiegeEngineerEntity siegeEngineer){
+                            this.minecraft.setScreen(new SiegeEngineerScreen(siegeEngineer, getMinecraft().player));
+                            return;
+                        }
                         else if(recruit instanceof MessengerEntity messenger){
                             this.minecraft.setScreen(new MessengerMainScreen(messenger, getMinecraft().player));
+                            return;
+                        }
+                        else if(recruit instanceof AbstractLeaderEntity leader){
+                            this.minecraft.setScreen(new PatrolLeaderScreen(leader, getMinecraft().player));
                             return;
                         }
                         else if(recruit instanceof IVillagerWorker worker && worker.hasOnlyScreen()){
@@ -473,6 +481,10 @@ public class RecruitInventoryScreen extends ScreenBase<RecruitInventoryMenu> {
 
         ItemStack profItem1 = null;
         ItemStack profItem2 = null;
+
+        if (this instanceof IVillagerWorker worker){
+            profItem1 = worker.getCustomProfessionItem();
+        }
         if(this.recruit instanceof HorsemanEntity){
             profItem1 = Items.IRON_SWORD.getDefaultInstance();
             profItem2 = Items.SADDLE.getDefaultInstance();
@@ -504,9 +516,6 @@ public class RecruitInventoryScreen extends ScreenBase<RecruitInventoryMenu> {
         }
         else if(this.recruit instanceof CaptainEntity){
             profItem1 = SmallShips.getSmallShipsItem();
-        }
-        else if (this instanceof IVillagerWorker worker){
-            profItem1 = worker.getCustomProfessionItem();
         }
         guiGraphics.pose().pushPose();
         guiGraphics.pose().scale(0.8F, 0.8F, 1F);

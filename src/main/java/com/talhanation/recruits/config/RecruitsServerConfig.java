@@ -127,13 +127,16 @@ public class RecruitsServerConfig {
     public static ForgeConfigSpec.BooleanValue NobleVillagerSpawn;
     public static ForgeConfigSpec.BooleanValue AllowClaiming;
     public static ForgeConfigSpec.BooleanValue AllowWorldMapTeleport;
+    public static ForgeConfigSpec.BooleanValue FogOfWarEnabled;
     public static ForgeConfigSpec.BooleanValue RecruitsStarving;
+    public static ForgeConfigSpec.BooleanValue SiegeRequiresOwnerOnline;
+
     public static ArrayList<String> TARGET_BLACKLIST = new ArrayList<>(
             Arrays.asList("minecraft:creeper", "minecraft:ghast", "minecraft:enderman", "minecraft:zombified_piglin", "corpse:corpse", "minecraft:armorstand"));
     public static ArrayList<String> FOOD_BLACKLIST = new ArrayList<>(
             Arrays.asList("minecraft:poisonous_potato", "minecraft:spider_eye", "minecraft:pufferfish"));
     public static ArrayList<String> MOUNTS = new ArrayList<>(
-            Arrays.asList("minecraft:mule", "minecraft:donkey", "minecraft:horse", "minecraft:llama", "minecraft:pig", "minecraft:boat", "minecraft:minecart", "smallships:cog", "smallships:brigg", "smallships:galley", "smallships:drakkar", "camels:camel"));
+            Arrays.asList("minecraft:camel", "minecraft:mule", "minecraft:donkey", "minecraft:horse", "minecraft:llama", "minecraft:pig", "minecraft:boat", "minecraft:minecart", "smallships:cog", "smallships:brigg", "smallships:galley", "smallships:drakkar", "siegeweapons:catapult", "siegeweapons:ballista"));
     public static ArrayList<List<String>> START_EQUIPMENT_RECRUIT = new ArrayList<>(
             List.of(Arrays.asList("minecraft:wooden_sword", "", "", "", "", ""),
                     Arrays.asList("minecraft:stone_sword", "", "", "", "", "")
@@ -840,7 +843,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: true""")
                 .worldRestart()
-                .define("UsePathfindingAsync", true);
+                .define("UseAsyncPathfinding", true);
 
         AsyncPathfindingThreadsCount = BUILDER.comment("""
                         How much threads to use for pathfinding.
@@ -849,7 +852,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: 1""")
                 .worldRestart()
-                .defineInRange("AsyncPathfindingThreads", 1, 1, Runtime.getRuntime().availableProcessors());
+                .defineInRange("AsyncPathfindingThreadsCount", 1, 1, Runtime.getRuntime().availableProcessors());
 
         UseAsyncTargetFinding = BUILDER.comment("""
                         Use asynchronous target finding run on multithread executor.
@@ -860,7 +863,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: true""")
                 .worldRestart()
-                .define("UseTargetFindingAsync", true);
+                .define("UseAsyncTargetFinding", true);
 
         AsyncTargetFindingThreadsCount = BUILDER.comment("""
                         How much threads to use for target finding.
@@ -869,7 +872,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: 1""")
                 .worldRestart()
-                .defineInRange("AsyncTargetFindingThreads", 1, 1, Runtime.getRuntime().availableProcessors());
+                .defineInRange("AsyncTargetFindingThreadsCount", 1, 1, Runtime.getRuntime().availableProcessors());
 
         BUILDER.pop();
         BUILDER.pop();
@@ -925,6 +928,14 @@ public class RecruitsServerConfig {
                         \tdefault: false""")
                 .worldRestart()
                 .define("ExplosionBreaksBlocksInClaims", false);
+
+        SiegeRequiresOwnerOnline = BUILDER.comment("""
+                        Should a siege only be allowed to start when the claim owner (player) is currently online?
+                        If enabled and the owner is offline, attackers cannot initiate a siege.
+                        \\t(takes effect after restart)
+                        \\tdefault: false""")
+                .worldRestart()
+                .define("SiegeRequiresOwnerOnline", false);
 
         SiegeClaimsRecruitsAmount = BUILDER.comment("""
                         The amount of man power that is required to start a siege on a Claim.
@@ -1140,6 +1151,12 @@ public class RecruitsServerConfig {
                         \tdefault: 100""")
                 .worldRestart()
                 .defineInRange("NpcProvocationThreshold", 100, 10, 1000);
+        FogOfWarEnabled = BUILDER.comment("""
+                        Should claims inside unexplored (fog-of-war) chunks be hidden on the world map?
+                        \t(takes effect after restart)
+                        \tdefault: true""")
+                .worldRestart()
+                .define("FogOfWarEnabled", true);
 
         SERVER = BUILDER.build();
     }

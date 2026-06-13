@@ -7,6 +7,7 @@ import com.talhanation.recruits.entities.VillagerNobleEntity;
 import com.talhanation.recruits.util.ClaimUtil;
 import com.talhanation.recruits.world.*;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -19,6 +20,8 @@ import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.schedule.Activity;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.DaylightDetectorBlock;
 import net.minecraft.world.level.block.DiodeBlock;
@@ -28,9 +31,11 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.PlayerTeam;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.entity.player.FillBucketEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.BlockEvent;
 import net.minecraftforge.event.level.ExplosionEvent;
@@ -65,6 +70,13 @@ public class ClaimEvents {
         Set<UUID> hostiles = hostilePlayers.get(factionId);
         return hostiles != null && hostiles.contains(playerUUID);
     }
+    public static int siegeCounter;
+
+    public static int detectionCounter;
+
+    private static final int SIEGE_TICK_INTERVAL = 100;
+
+    private static final int DETECTION_TICK_INTERVAL = 300;
 
     @SubscribeEvent
     public void onServerStarting(ServerStartingEvent event) {
@@ -92,18 +104,96 @@ public class ClaimEvents {
         recruitsClaimManager.broadcastClaimsToAll(server.overworld());
     }
 
-    public static int counter;
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event){
         if(event.getServer().overworld().isClientSide()) return;
-        if(counter++ < 100) return;
 
-        counter = 0;
+        siegeCounter++;
+        detectionCounter++;
+
+        ServerLevel level = server.overworld();
+
+        if(siegeCounter >= SIEGE_TICK_INTERVAL){
+            siegeCounter = 0;
+            tickActiveSieges(level);
+        }
+
+        if(detectionCounter >= DETECTION_TICK_INTERVAL){
+            detectionCounter = 0;
+            tickDetection(level);
+        }
+    }
+
+
+    private void tickActiveSieges(ServerLevel level){
+        // Kopie, da wir während der Iteration entfernen können
+        List<RecruitsClaim> sieges = new ArrayList<>(recruitsClaimManager.getActiveSieges());
+
+        for(RecruitsClaim claim : sieges){
+            if(claim == null || claim.getOwnerFaction() == null) continue;
+
+            List<LivingEntity> entities = ClaimUtil.getLivingEntitiesInClaim(level, claim, LivingEntity::isAlive);
+            List<LivingEntity> attackers = new ArrayList<>();
+            List<LivingEntity> defenders = new ArrayList<>();
+
+            classifyEntities(entities, claim, attackers, defenders);
+
+            int attackerSize = attackers.size();
+            int defenderSize = defenders.size();
+
+            updateParties(claim, attackers, defenders);
+
+            if(attackerSize < RecruitsServerConfig.SiegeClaimsRecruitsAmount.get()){
+                claim.setUnderSiege(false, level);
+                claim.resetHealth();
+                claim.setSiegeSpeedPercent(0f);
+                claim.attackingParties.clear();
+                claim.defendingParties.clear();
+                recruitsClaimManager.removeActiveSiege(claim);
+                recruitsClaimManager.broadcastClaimsToAll(level);
+                siegeOverVillagers(level, claim);
+                continue;
+            }
+
+            // Siege-Speed prozentual berechnen basierend auf Ratio
+            float speedPercent = calculateSiegeSpeedPercent(attackerSize, defenderSize);
+            claim.setSiegeSpeedPercent(speedPercent);
+
+            int baseDamage = 3;
+
+            // SiegeEvent.Tick feuern – cancelable, Addons können Damage überschreiben
+            com.talhanation.recruits.SiegeEvent.Tick tickEvent = new com.talhanation.recruits.SiegeEvent.Tick(claim, level, attackerSize, defenderSize, baseDamage);
+            MinecraftForge.EVENT_BUS.post(tickEvent);
+
+            if(!tickEvent.isCanceled()){
+                claim.setHealth(claim.getHealth() - tickEvent.getDamage());
+            }
+
+            if(claim.getHealth() <= 0){
+                claim.setSiegeSpeedPercent(0f);
+                claim.setSiegeSuccess(level);
+                recruitsClaimManager.removeActiveSiege(claim);
+                recruitsClaimManager.broadcastClaimsToAll(level);
+                siegeOverVillagers(level, claim);
+                continue;
+            }
+
+            // Broadcast an Spieler im Claim
+            List<ServerPlayer> players = attackers.stream().filter(e -> e instanceof ServerPlayer).map(e -> (ServerPlayer) e).toList();
+            recruitsClaimManager.broadcastClaimUpdateTo(claim, players);
+            players = defenders.stream().filter(e -> e instanceof ServerPlayer).map(e -> (ServerPlayer) e).toList();
+            recruitsClaimManager.broadcastClaimUpdateTo(claim, players);
+        }
+    }
+
+
+    private void tickDetection(ServerLevel level){
         for(RecruitsClaim claim : recruitsClaimManager.getAllClaims()){
-            ServerLevel level = server.overworld();
-            if (claim == null) continue;
-            if (claim.getOwnerFaction() == null) continue;
-            if (claim.isAdmin) continue;
+            if(claim == null || claim.getOwnerFaction() == null) continue;
+            if(claim.isAdmin) continue;
+
+            // Aktive Sieges werden bereits im Siege-Tick behandelt
+            if(recruitsClaimManager.isActiveSiege(claim)) continue;
 
             // Scan claim chunks + extended range from watchtower detection bonus
             int detectionBonus = 0;
@@ -118,7 +208,8 @@ public class ClaimEvents {
             for(LivingEntity livingEntity : entities){
                 takeOverVillager(level, claim, livingEntity);
 
-                // Unaffiliated player territorial defense
+                // Unaffiliated player territorial defense (land-grab feature; classification of
+                // defenders/attackers is handled by classifyEntities() after this loop).
                 if (livingEntity instanceof ServerPlayer serverPlayer && serverPlayer.getTeam() == null
                         && RecruitsServerConfig.NpcHostileToUnaffiliated.get()) {
                     RecruitsFaction claimFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(claim.getOwnerFactionStringID());
@@ -126,69 +217,35 @@ public class ClaimEvents {
                         handleUnaffiliatedTrespasser(level, serverPlayer, claim);
                     }
                 }
-
-                if(livingEntity.isAlive() && livingEntity.getTeam() != null){
-                    String teamName = livingEntity.getTeam().getName();
-                    RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(teamName);
-
-                    if(recruitsFaction == null) continue;
-
-                    RecruitsDiplomacyManager.DiplomacyStatus relation = FactionEvents.recruitsDiplomacyManager.getRelation(teamName, claim.getOwnerFactionStringID());
-
-                    if (recruitsFaction.getStringID().equals(claim.getOwnerFactionStringID()) || relation == RecruitsDiplomacyManager.DiplomacyStatus.ALLY) {
-                        defenders.add(livingEntity);
-                    }
-
-                    else if (!recruitsFaction.getStringID().equals(claim.getOwnerFactionStringID()) && relation == RecruitsDiplomacyManager.DiplomacyStatus.ENEMY){
-                        attackers.add(livingEntity);
-                    }
-                }
             }
+
+            classifyEntities(entities, claim, attackers, defenders);
 
             int attackerSize = attackers.size();
-            //int defendersSize = defenders.size();
 
-            for(LivingEntity livingEntity : defenders){
-                if(livingEntity.getTeam() == null) continue;
-                RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(livingEntity.getTeam().getName());
-                if(recruitsFaction == null) continue;
-                if(!claim.getOwnerFaction().equalsFaction(recruitsFaction)) claim.addParty(claim.defendingParties, recruitsFaction);
-            }
+            updateParties(claim, attackers, defenders);
 
-            for(LivingEntity livingEntity : attackers){
-                if(livingEntity.getTeam() == null) continue;
-                RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(livingEntity.getTeam().getName());
-                if(recruitsFaction == null) continue;
-                claim.addParty(claim.attackingParties, recruitsFaction);
-            }
+            if(attackerSize >= RecruitsServerConfig.SiegeClaimsRecruitsAmount.get()){
+                if (RecruitsServerConfig.SiegeRequiresOwnerOnline.get()) {
+                    RecruitsPlayerInfo ownerInfo = claim.getPlayerInfo();
+                    if (ownerInfo != null) {
+                        ServerPlayer onlineOwner = server.getPlayerList().getPlayer(ownerInfo.getUUID());
+                        if (onlineOwner == null) {
 
-            if(claim.isUnderSiege){
-                if(attackerSize < RecruitsServerConfig.SiegeClaimsRecruitsAmount.get()){
-                    claim.setUnderSiege(false, level);
-                    claim.resetHealth();
-                    claim.attackingParties.clear();
-                    claim.defendingParties.clear();
-                    recruitsClaimManager.broadcastClaimsToAll(level);
-                    siegeOverVillagers(level, claim);
-                }
-                else{
-                    claim.setHealth(claim.getHealth() - 3);
-
-                    if(claim.getHealth() <= 0){//Siege SUCCESS
-                        claim.setSiegeSuccess(level);
-                        recruitsClaimManager.broadcastClaimsToAll(level);
-                        siegeOverVillagers(level, claim);
-                        continue;
+                            Component msg = Component.translatable(
+                                    "chat.recruits.text.siegeBlockedOwnerOffline",
+                                    claim.getName(),
+                                    ownerInfo.getName()
+                            ).withStyle(net.minecraft.ChatFormatting.RED);
+                            for (LivingEntity attacker : attackers) {
+                                if (attacker instanceof ServerPlayer sp) sp.sendSystemMessage(msg);
+                            }
+                            continue;
+                        }
                     }
-                    List<ServerPlayer> players = attackers.stream().filter(livingEntity -> livingEntity instanceof ServerPlayer).map(e -> (ServerPlayer) e).toList();
-                    recruitsClaimManager.broadcastClaimUpdateTo(claim, players);
-                    players = defenders.stream().filter(livingEntity -> livingEntity instanceof ServerPlayer).map(e -> (ServerPlayer) e).toList();
-                    recruitsClaimManager.broadcastClaimUpdateTo(claim, players);
                 }
-            }
-            //initial
-            else if(attackerSize >= RecruitsServerConfig.SiegeClaimsRecruitsAmount.get()){
-                claim.setUnderSiege( true, level);
+                claim.setUnderSiege(true, level);
+                recruitsClaimManager.addActiveSiege(claim);
                 recruitsClaimManager.broadcastClaimsToAll(level);
                 sendVillagersHome(level, claim);
             }
@@ -198,6 +255,52 @@ public class ClaimEvents {
         if (RecruitsServerConfig.NpcProvocationEnabled.get()) {
             checkProvocationThresholds(server.overworld());
         }
+    }
+
+    private void classifyEntities(List<LivingEntity> entities, RecruitsClaim claim, List<LivingEntity> attackers, List<LivingEntity> defenders){
+        for(LivingEntity livingEntity : entities){
+            if(!livingEntity.isAlive() || livingEntity.getTeam() == null) continue;
+
+            String teamName = livingEntity.getTeam().getName();
+            RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(teamName);
+
+            if(recruitsFaction == null) continue;
+
+            RecruitsDiplomacyManager.DiplomacyStatus relation = FactionEvents.recruitsDiplomacyManager.getRelation(teamName, claim.getOwnerFactionStringID());
+
+            if (recruitsFaction.getStringID().equals(claim.getOwnerFactionStringID()) || relation == RecruitsDiplomacyManager.DiplomacyStatus.ALLY) {
+                defenders.add(livingEntity);
+            }
+
+            else if (!recruitsFaction.getStringID().equals(claim.getOwnerFactionStringID()) && relation == RecruitsDiplomacyManager.DiplomacyStatus.ENEMY){
+                attackers.add(livingEntity);
+            }
+        }
+    }
+
+    /**
+     * Fügt die Fraktionen der Angreifer/Verteidiger als Parteien zum Claim hinzu.
+     */
+    private void updateParties(RecruitsClaim claim, List<LivingEntity> attackers, List<LivingEntity> defenders){
+        for(LivingEntity livingEntity : defenders){
+            if(livingEntity.getTeam() == null) continue;
+            RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(livingEntity.getTeam().getName());
+            if(recruitsFaction == null) continue;
+            if(!claim.getOwnerFaction().equalsFaction(recruitsFaction)) claim.addParty(claim.defendingParties, recruitsFaction);
+        }
+
+        for(LivingEntity livingEntity : attackers){
+            if(livingEntity.getTeam() == null) continue;
+            RecruitsFaction recruitsFaction = FactionEvents.recruitsFactionManager.getFactionByStringID(livingEntity.getTeam().getName());
+            if(recruitsFaction == null) continue;
+            claim.addParty(claim.attackingParties, recruitsFaction);
+        }
+    }
+
+    public static float calculateSiegeSpeedPercent(int attackerCount, int defenderCount) {
+        if (attackerCount <= 0) return 0f;
+        if (defenderCount <= 0) return 2.0f; // Keine Verteidiger = maximaler Speed
+        return (float) attackerCount / (float) defenderCount;
     }
 
     private void takeOverVillager(ServerLevel level, RecruitsClaim claim, LivingEntity livingEntity) {
@@ -304,6 +407,28 @@ public class ClaimEvents {
         }
     }
     @SubscribeEvent
+    public void onBucketInteract(FillBucketEvent event) {
+        if(event.getLevel().isClientSide()) return;
+        if(event.getTarget() == null) return;
+
+        Vec3 vec = event.getTarget().getLocation();
+        BlockPos pos = new BlockPos((int) vec.x, (int) vec.y, (int) vec.z);
+
+        ChunkAccess access = server.overworld().getChunk(pos);
+        RecruitsClaim claim = recruitsClaimManager.getClaim(access.getPos());
+        if(claim == null) return;
+
+        Player player = event.getEntity();
+
+        if(player.isCreative() && player.hasPermissions(2)){
+            return;
+        }
+
+        boolean isInTeam = player.getTeam() != null && player.getTeam().getName().equals(claim.getOwnerFactionStringID());
+        if(!isInTeam) event.setCanceled(true);
+    }
+
+    @SubscribeEvent
     public void onBlockInteract(PlayerInteractEvent.RightClickBlock event) {
         if(event.getLevel().isClientSide()) return;
         ChunkAccess access = server.overworld().getChunk(event.getPos());
@@ -316,6 +441,8 @@ public class ClaimEvents {
         if(player.isCreative() && player.hasPermissions(2)){
             return;
         }
+
+        if(claim.isBlockInteractionAllowed()) return;
 
         BlockState selectedBlock = player.getCommandSenderWorld().getBlockState(pos);
         BlockEntity blockEntity = player.getCommandSenderWorld().getBlockEntity(pos);
@@ -331,9 +458,10 @@ public class ClaimEvents {
                 || (selectedBlock.getBlock() instanceof LeverBlock)
                 || (selectedBlock.getBlock() instanceof DiodeBlock)
                 || (selectedBlock.getBlock() instanceof DaylightDetectorBlock)
-                || (blockEntity instanceof Container))
+                || (blockEntity instanceof Container)
+        )
         {
-            if(!claim.isBlockInteractionAllowed()){
+            {
                 boolean isInTeam = player.getTeam() != null && player.getTeam().getName().equals(claim.getOwnerFactionStringID());
                 if(!isInTeam) event.setCanceled(true);
             }

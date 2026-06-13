@@ -1,7 +1,9 @@
 package com.talhanation.recruits;
 
-import com.talhanation.recruits.compat.IWeapon;
+import com.talhanation.recruits.compat.musketmod.IWeapon;
 import com.talhanation.recruits.config.RecruitsServerConfig;
+import com.talhanation.recruits.pathfinding.AsyncPathProcessor;
+import com.talhanation.recruits.util.DelayedExecutor;
 import com.talhanation.recruits.entities.AbstractRecruitEntity;
 import com.talhanation.recruits.entities.ICompanion;
 import com.talhanation.recruits.entities.MessengerEntity;
@@ -10,6 +12,8 @@ import com.talhanation.recruits.init.ModEntityTypes;
 import com.talhanation.recruits.inventory.PromoteContainer;
 import com.talhanation.recruits.network.MessageOpenPromoteScreen;
 import com.talhanation.recruits.world.*;
+import com.talhanation.recruits.RecruitEvent;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -43,6 +47,7 @@ import net.minecraftforge.event.entity.living.LivingDeathEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -62,12 +67,17 @@ public class RecruitEvents {
         {
             put(0, ModEntityTypes.MESSENGER.get());
             put(1, ModEntityTypes.SCOUT.get());
-            put(2, ModEntityTypes.PATROL_LEADER.get());
+            put(2, ModEntityTypes.SIEGE_ENGINEER.get());
             put(3, ModEntityTypes.CAPTAIN.get());
+            put(4, ModEntityTypes.PATROL_LEADER.get());
         }
     };
 
     public static void promoteRecruit(AbstractRecruitEntity recruit, int profession, String name, ServerPlayer player) {
+        RecruitEvent.Promoted promoteEvent = new RecruitEvent.Promoted(recruit, profession, name, player);
+        MinecraftForge.EVENT_BUS.post(promoteEvent);
+        if (promoteEvent.isCanceled()) return;
+
         EntityType<? extends AbstractRecruitEntity> companionType = entitiesByProfession.get(profession);
         AbstractRecruitEntity abstractRecruit = companionType.create(recruit.getCommandSenderWorld());
         if (abstractRecruit instanceof ICompanion companion) {
@@ -76,8 +86,19 @@ public class RecruitEvents {
             companion.applyRecruitValues(recruit);
             companion.setOwnerName(player.getName().getString());
 
+            UUID groupUUID = recruit.getGroup();
+
             recruit.discard();
             abstractRecruit.getCommandSenderWorld().addFreshEntity(abstractRecruit);
+
+            if (groupUUID != null && !recruit.getCommandSenderWorld().isClientSide()) {
+                ServerLevel serverLevel = (ServerLevel) abstractRecruit.getCommandSenderWorld();
+                recruitsGroupsManager.addMember(groupUUID, abstractRecruit.getUUID(), serverLevel);
+                recruitsGroupsManager.removeMember(groupUUID, recruit.getUUID(), serverLevel);
+
+                recruitsGroupsManager.broadCastGroupsToPlayer(player);
+            }
+
         }
     }
 
@@ -85,7 +106,7 @@ public class RecruitEvents {
         if (player instanceof ServerPlayer) {
             NetworkHooks.openScreen((ServerPlayer) player, new MenuProvider() {
                 @Override
-                public @NotNull Component getDisplayName() {
+                public @NotNull Component getDisplayName()  {
                     return recruit.getName();
                 }
 
@@ -129,12 +150,25 @@ public class RecruitEvents {
         recruitsGroupsManager.load(server.overworld());
     }
 
+    @SubscribeEvent
+    public void onServerStarted(ServerStartedEvent event) {
+        // start() hier und nicht in ServerStartingEvent:
+        // ServerStartingEvent feuert bevor die Levels initialisiert sind — server.overworld()
+        // kann dort eine NPE werfen und würde start() nie erreichen lassen.
+        // ServerStartedEvent garantiert dass alle Levels geladen sind und der Executor
+        // vor dem ersten Entity-Tick bereit ist.
+        AsyncPathProcessor.start();
+    }
+
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
         recruitsPlayerUnitManager.save(server.overworld());
 
         recruitsGroupsManager.save(server.overworld());
+
+        // Fix: Async-Executor sauber herunterfahren damit der Server nicht hängt
+        AsyncPathProcessor.shutdown();
     }
 
     @SubscribeEvent
@@ -261,7 +295,8 @@ public class RecruitEvents {
                         event.setImpactResult(ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
                         return;
                     }
-                } else if (passenger instanceof Player player) {
+                }
+                else if (passenger instanceof Player player) {
                     if (!canAttack(recruit, player)) {
 
                         event.setImpactResult(ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
@@ -273,7 +308,8 @@ public class RecruitEvents {
             if (!canAttack(recruit, impactLiving)) {
                 event.setImpactResult(ProjectileImpactEvent.ImpactResult.SKIP_ENTITY);
                 return;
-            } else {
+            }
+            else {
                 recruit.addXp(2);
                 recruit.checkLevel();
             }
@@ -470,19 +506,28 @@ public class RecruitEvents {
         if (attacker.equals(targetRecruit)) return false;
 
         if (attacker instanceof AbstractRecruitEntity attackerRecruit) {
+            // Same player owner → never attack
             if (attackerRecruit.isOwned() && targetRecruit.isOwned() &&
                     attackerRecruit.getOwnerUUID().equals(targetRecruit.getOwnerUUID())) {
                 return false;
             }
 
+            // Same scoreboards team with friendly fire off → never attack
             if (attackerRecruit.getTeam() != null && targetRecruit.getTeam() != null &&
                     attackerRecruit.getTeam().equals(targetRecruit.getTeam()) &&
                     !attackerRecruit.getTeam().isAllowFriendlyFire()) {
                 return false;
             }
 
+            // Same patrol group (protectUUID points to same leader) → never attack
             if (attackerRecruit.getProtectUUID() != null &&
                     attackerRecruit.getProtectUUID().equals(targetRecruit.getProtectUUID())) {
+                return false;
+            }
+
+            // Same RecruitsGroup UUID → never attack (covers NPC patrol units with no owner/team)
+            if (attackerRecruit.getGroup() != null &&
+                    attackerRecruit.getGroup().equals(targetRecruit.getGroup())) {
                 return false;
             }
 

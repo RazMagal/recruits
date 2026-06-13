@@ -7,6 +7,7 @@ import com.talhanation.recruits.inventory.*;
 import com.talhanation.recruits.network.*;
 import com.talhanation.recruits.util.DelayedExecutor;
 import com.talhanation.recruits.world.*;
+import com.talhanation.recruits.FactionEvent;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.Holder;
@@ -25,6 +26,7 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.scores.PlayerTeam;
 import net.minecraft.world.scores.Scoreboard;
 import net.minecraft.world.scores.Team;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.CommandEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
@@ -99,15 +101,26 @@ public class FactionEvents {
     }
 
     @SubscribeEvent
-    public void onPlayerJoin(PlayerEvent.PlayerLoggedInEvent event){
-        if(event.getEntity().getCommandSenderWorld().isClientSide()) return;
+    public void onPlayerJoin(EntityJoinLevelEvent event){
+        if(event.getLevel().isClientSide()) return;
 
-        Player player = event.getEntity();
-        recruitsFactionManager.broadcastOnlinePlayersToPlayer((ServerPlayer) player, server.overworld());
-        recruitsFactionManager.broadcastFactionsToPlayer(player);
+        if(event.getEntity() instanceof Player player){
 
-        recruitsDiplomacyManager.broadcastDiplomacyMapToPlayer(player);
-        recruitsTreatyManager.broadcastTreatiesToPlayer((ServerPlayer) player);
+            //Migration of old world factions
+            if(player.getTeam() != null){
+                RecruitsFaction faction = recruitsFactionManager.getFactionByStringID(player.getTeam().getName());
+                if(faction != null && faction.getMembers().stream().noneMatch(m -> m.getUUID().equals(player.getUUID()))){
+                    faction.addMember(player.getUUID(), player.getName().getString());
+                }
+            }
+
+            recruitsFactionManager.broadcastOnlinePlayersToAll(server.overworld());
+            recruitsFactionManager.broadcastFactionsToPlayer(player);
+
+            recruitsDiplomacyManager.broadcastDiplomacyMapToPlayer(player);
+            recruitsTreatyManager.broadcastTreatiesToPlayer((ServerPlayer) player);
+            recruitsDiplomacyManager.broadcastEmbargoesToPlayer(player);
+        }
     }
 
     @SubscribeEvent
@@ -163,6 +176,8 @@ public class FactionEvents {
 
             recruitsFactionManager.addTeam(teamName, displayName, serverPlayer.getUUID(), serverPlayer.getScoreboardName(), banner.serializeNBT(), colorByte, newTeam.getColor());
             addPlayerToData(level, teamName, 1, playerName);
+            RecruitsFaction createdFactionForMember = recruitsFactionManager.getFactionByStringID(teamName);
+            if (createdFactionForMember != null) createdFactionForMember.addMember(serverPlayer.getUUID(), playerName);
 
             List<AbstractRecruitEntity> recruits = getRecruitsOfPlayer(serverPlayer.getUUID(), level);
             int recruitCount = recruits.size();
@@ -173,6 +188,14 @@ public class FactionEvents {
             Main.LOGGER.info("The new Team " + teamName + " has been created by " + playerName + ".");
 
             recruitsFactionManager.save(server.overworld());
+            RecruitsFaction createdFaction = recruitsFactionManager.getFactionByStringID(teamName);
+            if (createdFaction != null) {
+                FactionEvent.Created createdEvent = new FactionEvent.Created(createdFaction, level, serverPlayer);
+                if (MinecraftForge.EVENT_BUS.post(createdEvent)) {
+                    // Addon hat gecanceled – Fraktion wieder entfernen
+                    removeTeam(level, teamName);
+                }
+            }
         }
     }
 
@@ -231,6 +254,9 @@ public class FactionEvents {
             else
                 isLeader = command;
 
+            if (recruitsFaction != null) {
+                MinecraftForge.EVENT_BUS.post(new FactionEvent.PlayerLeft(recruitsFaction, level, player, isLeader));
+            }
             int recruits = getRecruitsOfPlayer(player.getUUID(), level).size();
             addNPCToData(level, teamName, -recruits);
 
@@ -244,6 +270,7 @@ public class FactionEvents {
                     if(!fromLeader && leaderOfTeam != null) leaderOfTeam.sendSystemMessage(PLAYER_LEFT_TEAM_LEADER(playerName));
 
                     server.getScoreboard().removePlayerFromTeam(playerName, playerTeam);
+                    recruitsFaction.removeMember(playerName);
                     addPlayerToData(level,teamName,-1, playerName);
 
                 }
@@ -336,6 +363,10 @@ public class FactionEvents {
         MinecraftServer server = level.getServer();
         PlayerTeam playerTeam = server.getScoreboard().getPlayerTeam(teamName);
 
+        RecruitsFaction disbandingFaction = recruitsFactionManager.getFactionByStringID(teamName);
+        if (disbandingFaction != null) {
+            MinecraftForge.EVENT_BUS.post(new FactionEvent.Disbanded(disbandingFaction, level));
+        }
         if(playerTeam != null){
             server.getScoreboard().removePlayerTeam(playerTeam);
 
@@ -373,11 +404,18 @@ public class FactionEvents {
         }
 
         if(playerTeam != null){
+            RecruitsFaction joiningFaction = recruitsFactionManager.getFactionByStringID(teamName);
+            if (joiningFaction != null) {
+                FactionEvent.PlayerJoined joinEvent = new FactionEvent.PlayerJoined(joiningFaction, level, playerToAdd);
+                if (MinecraftForge.EVENT_BUS.post(joinEvent)) return;
+            }
+
             server.getScoreboard().addPlayerToTeam(namePlayerToAdd, playerTeam);
 
             playerToAdd.sendSystemMessage(ADDED_PLAYER(teamName));
             if(player != null) player.sendSystemMessage(ADDED_PLAYER_LEADER(namePlayerToAdd));
 
+            recruitsFaction.addMember(playerToAdd.getUUID(), namePlayerToAdd);
             addPlayerToData(level,teamName,1, namePlayerToAdd);
 
             int recruits = getRecruitsOfPlayer(playerToAdd.getUUID(), level).size();
@@ -459,6 +497,29 @@ public class FactionEvents {
             }
         }
         else Main.LOGGER.error("Could not add join request for "+ stringID + ".Team does not exist.");
+    }
+
+    public static void removeOfflinePlayerFromTeam(ServerPlayer player, String nameToRemove, ServerLevel level) {
+        MinecraftServer server = level.getServer();
+        Team team = player.getTeam();
+        if (team == null) return;
+
+        String teamName = team.getName();
+        RecruitsFaction recruitsFaction = recruitsFactionManager.getFactionByStringID(teamName);
+        if (recruitsFaction == null) return;
+
+        boolean isLeader = recruitsFaction.getTeamLeaderUUID().equals(player.getUUID());
+        if (!isLeader) return;
+
+        PlayerTeam playerTeam = server.getScoreboard().getPlayerTeam(teamName);
+        if (playerTeam == null || !playerTeam.getPlayers().contains(nameToRemove)) return;
+
+        server.getScoreboard().removePlayerFromTeam(nameToRemove, playerTeam);
+        recruitsFaction.removeMember(nameToRemove);
+        addPlayerToData(level, teamName, -1, nameToRemove);
+
+        recruitsFactionManager.save(server.overworld());
+        Main.LOGGER.info("Offline player " + nameToRemove + " removed from team " + teamName + " by " + player.getName().getString());
     }
 
     public static void tryToRemoveFromTeam(Team team, ServerPlayer serverPlayer, ServerPlayer potentialRemovePlayer, ServerLevel level, String nameToRemove, boolean menu) {

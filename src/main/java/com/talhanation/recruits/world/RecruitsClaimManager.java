@@ -1,5 +1,8 @@
 package com.talhanation.recruits.world;
 
+import com.talhanation.recruits.ClaimEvent;
+import net.minecraftforge.common.MinecraftForge;
+
 import com.talhanation.recruits.Main;
 import com.talhanation.recruits.FactionEvents;
 import com.talhanation.recruits.config.RecruitsServerConfig;
@@ -14,13 +17,18 @@ import javax.annotation.Nullable;
 import java.util.*;
 public class RecruitsClaimManager {
     private final Map<ChunkPos, RecruitsClaim> claims = new HashMap<>();
+    private final Map<UUID, RecruitsClaim> activeSieges = new HashMap<>();
 
     public void load(ServerLevel level) {
         RecruitsClaimSaveData data = RecruitsClaimSaveData.get(level);
         this.claims.clear();
+        this.activeSieges.clear();
         for (RecruitsClaim claim : data.getAllClaims()) {
             for (ChunkPos pos : claim.getClaimedChunks()) {
                 this.claims.put(pos, claim);
+            }
+            if (claim.isUnderSiege) {
+                this.activeSieges.put(claim.getUUID(), claim);
             }
         }
     }
@@ -33,6 +41,11 @@ public class RecruitsClaimManager {
 
     public void addOrUpdateClaim(ServerLevel level, RecruitsClaim claim) {
         if (claim == null) return;
+
+        // ClaimEvent.Updated feuern – cancelable
+        boolean isNew = claims.values().stream().noneMatch(c -> c.getUUID().equals(claim.getUUID()));
+        ClaimEvent.Updated updateEvent = new ClaimEvent.Updated(claim, level, isNew);
+        if (MinecraftForge.EVENT_BUS.post(updateEvent)) return;
 
         claims.entrySet().removeIf(entry -> entry.getValue().getUUID().equals(claim.getUUID()));
 
@@ -47,9 +60,36 @@ public class RecruitsClaimManager {
 
     public void removeClaim(RecruitsClaim claim) {
         if (claim != null) {
-            claims.entrySet().removeIf(entry -> entry.getValue().getUUID().equals(claim.getUUID()));
+            // ClaimEvent.Removed feuern
+            ServerLevel level = net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer().overworld();
+            MinecraftForge.EVENT_BUS.post(new ClaimEvent.Removed(claim, level));
+
+            claims.entrySet().removeIf(entry -> entry.getValue().equals(claim));
+            activeSieges.remove(claim.getUUID());
         }
     }
+
+    public void addActiveSiege(RecruitsClaim claim) {
+        if (claim != null) {
+            activeSieges.put(claim.getUUID(), claim);
+        }
+    }
+
+    public void removeActiveSiege(RecruitsClaim claim) {
+        if (claim != null) {
+            activeSieges.remove(claim.getUUID());
+        }
+    }
+
+    public Collection<RecruitsClaim> getActiveSieges() {
+        return activeSieges.values();
+    }
+
+    public boolean isActiveSiege(RecruitsClaim claim) {
+        return claim != null && activeSieges.containsKey(claim.getUUID());
+    }
+
+    // -------------------------------------------------------------------------
 
     @Nullable
     public RecruitsClaim getClaim(ChunkPos chunkPos) {
@@ -93,6 +133,7 @@ public class RecruitsClaimManager {
                             RecruitsServerConfig.ChunkCost.get(),
                             RecruitsServerConfig.CascadeThePriceOfClaims.get(),
                             RecruitsServerConfig.AllowClaiming.get(),
+                            RecruitsServerConfig.FogOfWarEnabled.get(),
                             FactionEvents.getCurrency()
                     ));
         }
@@ -107,5 +148,3 @@ public class RecruitsClaimManager {
         }
     }
 }
-
-

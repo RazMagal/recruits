@@ -2,7 +2,10 @@ package com.talhanation.recruits.entities;
 //ezgi&talha kantar
 
 import com.talhanation.recruits.*;
-import com.talhanation.recruits.compat.IWeapon;
+import com.talhanation.recruits.RecruitEvent;
+import com.talhanation.recruits.compat.musketmod.IWeapon;
+import com.talhanation.recruits.compat.siegeweapons.SiegeWeapon;
+import com.talhanation.recruits.compat.smallships.SmallShips;
 import com.talhanation.recruits.config.RecruitsClientConfig;
 import com.talhanation.recruits.config.RecruitsServerConfig;
 import com.talhanation.recruits.entities.ai.*;
@@ -36,8 +39,6 @@ import net.minecraft.sounds.SoundEvents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.*;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.damagesource.DamageSources;
-import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.effect.MobEffects;
@@ -49,6 +50,7 @@ import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
 import net.minecraft.world.entity.ai.navigation.PathNavigation;
 import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.animal.horse.AbstractHorse;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.monster.Enemy;
@@ -68,6 +70,7 @@ import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.scores.Team;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.Tags;
 import net.minecraftforge.network.NetworkHooks;
 import net.minecraftforge.network.PacketDistributor;
@@ -126,10 +129,13 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
     public int paymentTimer;
     public boolean rotate;
     public float ownerRot;
+    public int rotateTicks;
     public int formationPos = -1;
     private int maxFallDistance;
+    private final int tickOffset = (int)(System.nanoTime() % 20);
     public Vec3 holdPosVec;
     public boolean isInFormation;
+    public boolean holdFormation;
     public boolean needsColorUpdate = true;
     public float moveSpeed = 1;
     public TargetingConditions targetingConditions;
@@ -170,6 +176,17 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
     }
 
     ///////////////////////////////////TICK/////////////////////////////////////////
+
+    @Override
+    protected float tickHeadTurn(float yRot, float animStep) {
+        if(this.rotateTicks > 0 && this.getNavigation().isDone()) {
+            this.yBodyRot = this.ownerRot;
+            this.yHeadRot = this.ownerRot;
+            return 0;
+        }
+        return super.tickHeadTurn(yRot, animStep);
+    }
+
     // @Override
     public void aiStep(){
         super.aiStep();
@@ -179,7 +196,7 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
         if (this.getCommandSenderWorld().isClientSide()) return;
 
         if(needsColorUpdate && this.getTeam() != null) updateColor(this.getTeam().getName());
-        if(this instanceof IRangedRecruit  && this.tickCount % 20 == 0) pickUpArrows();
+        if(this instanceof IRangedRecruit  && (this.tickCount + this.tickOffset) % 20 == 0) pickUpArrows();
         if(needsTeamUpdate) updateTeam();
         if(needsGroupUpdate) updateGroup();
 
@@ -213,12 +230,21 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
         if(this.attackCooldown > 0) this.attackCooldown--;
 
 
-        if(this.isAlive() && this.tickCount % 20 == 0 && this.getState() != 3){
+        if(this.isAlive() && (this.tickCount + this.tickOffset) % 20 == 0 && this.getState() != 3){
             this.searchForTargets();
         }
 
         LivingEntity currentTarget = this.getTarget();
         if(currentTarget != null && (currentTarget.isDeadOrDying() || currentTarget.isRemoved())) this.setTarget(null);
+
+        // Handle face rotation command
+        if(this.rotateTicks > 0) {
+            if(this.getNavigation().isDone()) {
+                this.setYRot(this.ownerRot);
+                this.yRotO = this.ownerRot;
+                this.rotateTicks--;
+            }
+        }
 
     }
 
@@ -316,7 +342,7 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
         this.goalSelector.addGoal(0, new RecruitEatGoal(this));
         this.goalSelector.addGoal(5, new RecruitUpkeepPosGoal(this));
         this.goalSelector.addGoal(6, new RecruitUpkeepEntityGoal(this));
-        this.goalSelector.addGoal(3, new RecruitMountEntity(this));
+        this.goalSelector.addGoal(3, new RecruitMountEntityGoal(this));
         this.goalSelector.addGoal(3, new RecruitDismountEntity(this));
         this.goalSelector.addGoal(3, new RecruitMoveToPosGoal(this, 1.05D));
         this.goalSelector.addGoal(2, new RecruitFollowOwnerGoal(this, 1.05D, 300, 100));
@@ -419,6 +445,7 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
         nbt.putBoolean("ShouldRest", this.getShouldRest());
         nbt.putBoolean("ShouldRanged", this.getShouldRanged());
         nbt.putBoolean("isInFormation", this.isInFormation);
+        nbt.putBoolean("holdFormation", this.holdFormation);
         nbt.putInt("paymentTimer", this.paymentTimer);
 
         if(this.getHoldPos() != null){
@@ -491,6 +518,7 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
         this.formationPos = (nbt.getInt("formationPos"));
         this.setShouldRest(nbt.getBoolean("ShouldRest"));
         this.isInFormation = nbt.getBoolean("isInFormation");
+        this.holdFormation = nbt.getBoolean("holdFormation");
 
         if(nbt.contains("paymentTimer")){
             this.paymentTimer = (nbt.getInt("paymentTimer"));
@@ -821,6 +849,11 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
     }
 
     public void disband(@Nullable Player player, boolean keepTeam, boolean increaseCost){
+        if (!this.getCommandSenderWorld().isClientSide()) {
+            RecruitEvent.Dismissed dismissEvent = new RecruitEvent.Dismissed(this, player, keepTeam);
+            MinecraftForge.EVENT_BUS.post(dismissEvent);
+            if (dismissEvent.isCanceled()) return;
+        }
         String name = this.getName().getString();
 
         if(player != null){
@@ -1217,6 +1250,11 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
     }
 
     public boolean hire(Player player, RecruitsGroup group, boolean message) {
+        if (!this.getCommandSenderWorld().isClientSide()) {
+            RecruitEvent.Hired hireEvent = new RecruitEvent.Hired(this, player);
+            MinecraftForge.EVENT_BUS.post(hireEvent);
+            if (hireEvent.isCanceled()) return false;
+        }
         String name = this.getName().getString() + ": ";
         Team ownerTeam = player.getTeam();// player is the new owner
         String stringId = ownerTeam != null ? ownerTeam.getName() : "";
@@ -1389,9 +1427,11 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
     /**
         Important for mod compat: See smallships or siege weapons mod
     **/
-    public boolean isAlliedTo(@NotNull Team team) {
-        if(!this.getCommandSenderWorld().isClientSide() && this.getTeam() != null){
-            RecruitsDiplomacyManager.DiplomacyStatus status = FactionEvents.recruitsDiplomacyManager.getRelation(this.getTeam().getName(), team.getName());
+    public boolean isAlliedTo(@Nullable Team team) {
+        if(team == null) return false;
+        Team recTeam = this.getTeam();
+        if(!this.getCommandSenderWorld().isClientSide() && recTeam != null){
+            RecruitsDiplomacyManager.DiplomacyStatus status = FactionEvents.recruitsDiplomacyManager.getRelation(recTeam.getName(), team.getName());
             return status == RecruitsDiplomacyManager.DiplomacyStatus.ALLY;
         }
         return super.isAlliedTo(team);
@@ -1557,6 +1597,9 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
 
             if(this.getMorale() < 100)
                 this.setMoral(getMorale() + 5F);
+            if (!this.getCommandSenderWorld().isClientSide()) {
+                MinecraftForge.EVENT_BUS.post(new RecruitEvent.LevelUp(this, this.getXpLevel()));
+            }
         }
     }
 
@@ -1982,7 +2025,7 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
             return;
         }
 
-        if (!this.getOwnerUUID().equals(group.getPlayerUUID())) {
+        if (this.isOwned() && !this.getOwnerUUID().equals(group.getPlayerUUID())) {
             this.assignToPlayer(group.getPlayerUUID(), group.getUUID());
         }
 
@@ -2114,6 +2157,13 @@ public abstract class AbstractRecruitEntity extends AbstractInventoryEntity{
                 }
             }
         }
+    }
+
+    public boolean canMountEntity(Entity mount) {
+       return mount instanceof AbstractHorse ||
+               RecruitsServerConfig.MountWhiteList.get().contains(mount.getEncodeId()) ||
+               this instanceof SiegeEngineerEntity && SiegeWeapon.isSiegeWeapon(mount)||
+               this instanceof CaptainEntity && SmallShips.isSmallShip(mount);
     }
 
     public static enum ArmPose {
