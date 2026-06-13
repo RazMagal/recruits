@@ -1,5 +1,6 @@
 package com.talhanation.recruits.network;
 
+import com.talhanation.recruits.config.RecruitsServerConfig;
 import de.maxhenkel.corelib.net.Message;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
@@ -28,6 +29,9 @@ public class MessageTeleportPlayer implements Message<MessageTeleportPlayer> {
         Player player = context.getSender();
 
         if(player == null)return;
+
+        // World-map teleport is free instant fast-travel; let servers turn it off.
+        if(!RecruitsServerConfig.AllowWorldMapTeleport.get()) return;
 
         BlockPos corrected = player.level().getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, pos);
         if(corrected.getY() < -65){

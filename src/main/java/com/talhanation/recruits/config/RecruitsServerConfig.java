@@ -126,6 +126,7 @@ public class RecruitsServerConfig {
     public static ForgeConfigSpec.BooleanValue ShouldProfessionBlocksTrade;
     public static ForgeConfigSpec.BooleanValue NobleVillagerSpawn;
     public static ForgeConfigSpec.BooleanValue AllowClaiming;
+    public static ForgeConfigSpec.BooleanValue AllowWorldMapTeleport;
     public static ForgeConfigSpec.BooleanValue RecruitsStarving;
     public static ArrayList<String> TARGET_BLACKLIST = new ArrayList<>(
             Arrays.asList("minecraft:creeper", "minecraft:ghast", "minecraft:enderman", "minecraft:zombified_piglin", "corpse:corpse", "minecraft:armorstand"));
@@ -880,6 +881,14 @@ public class RecruitsServerConfig {
                         \tdefault: true""")
                 .worldRestart()
                 .define("AllowClaiming", true);
+
+        AllowWorldMapTeleport = BUILDER.comment("""
+                        Should players be able to teleport to a location via the world map screen?
+                        \tDisable to stop free instant fast-travel.
+                        \t(takes effect after restart)
+                        \tdefault: true""")
+                .worldRestart()
+                .define("AllowWorldMapTeleport", true);
 
         ClaimingCost = BUILDER.comment("""
                         The amount of currency that claiming a 5x5 area of chunk should cost.
