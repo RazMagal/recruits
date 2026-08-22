@@ -122,6 +122,9 @@ public class RecruitRangedRocketAttackGoal extends Goal {
                 dx / dist * speed, dy / dist * speed, dz / dist * speed
         );
         rocket.setPos(this.recruit.getX(), this.recruit.getEyeY() - 0.1, this.recruit.getZ());
+        // launch at full speed immediately (no slow ramp-up from rest)
+        rocket.setDeltaMovement(dx / dist * speed, dy / dist * speed, dz / dist * speed);
+        rocket.hasImpulse = true;
         this.recruit.level().addFreshEntity(rocket);
 
         this.recruit.playSound(net.minecraft.sounds.SoundEvents.FIREWORK_ROCKET_LAUNCH, 1.0F, 1.0F);

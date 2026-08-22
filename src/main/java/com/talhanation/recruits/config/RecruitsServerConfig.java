@@ -1087,9 +1087,9 @@ public class RecruitsServerConfig {
         NpcFactionBuildInterval = BUILDER.comment("""
                         Minutes between NPC faction structure building attempts.
                         \t(takes effect after restart)
-                        \tdefault: 15""")
+                        \tdefault: 1""")
                 .worldRestart()
-                .defineInRange("NpcFactionBuildInterval", 15, 1, 1453);
+                .defineInRange("NpcFactionBuildInterval", 1, 1, 1453);
 
         NpcFactionMaxStructures = BUILDER.comment("""
                         Maximum number of structures an NPC faction settlement can have.

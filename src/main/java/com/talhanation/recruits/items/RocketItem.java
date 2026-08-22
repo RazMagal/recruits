@@ -37,6 +37,11 @@ public class RocketItem extends Item {
                     level, player, look.x * speed, look.y * speed, look.z * speed);
             // start a little in front of the eyes so it doesn't clip the player
             rocket.setPos(player.getX() + look.x, player.getEyeY() + look.y, player.getZ() + look.z);
+            // Give it real launch velocity NOW. AbstractHurtingProjectile otherwise starts
+            // from rest and only ramps up via its power field, so it visibly crawls for a
+            // moment before speeding off. An initial deltaMovement fixes that.
+            rocket.setDeltaMovement(look.scale(speed));
+            rocket.hasImpulse = true;
             level.addFreshEntity(rocket);
         }
 
