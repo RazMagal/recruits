@@ -8,28 +8,26 @@ Each entry says how to reproduce it with the dev harness (`scripts/dev.sh`,
 ---
 
 ## 1. Rocks: throwing and damage
-**Status:** partly fixed (`e7cc48bb` "Fixed rocks, not sure about damage",
-`19906b8d` "Rock not throwable"). Needs verification.
+**Status:** VERIFIED WORKING (2026-08-21).
 
-Rocks replaced snowballs (`27c1b7e6`, `b53193d6`). Open questions: does a player /
-recruit actually throw one, and does `ThrownRockEntity` deal sensible damage?
-
-Repro: `scripts/scenario.sh ranged` gives you 64 `recruits:rock`; right-click to
-throw at the zombie 25 blocks out. Code: `items/RockItem.java`,
-`entities/ThrownRockEntity.java`, `entities/ai/villager/VillagerKidSnowballGoal.java`
-(still snowball-named), `init/ModItems.java`.
+A player holding `recruits:rock` throws it on right-click (`RockItem.use`), and the
+`ThrownRockEntity` flies and hurts on contact (2.0 dmg via `onHitEntity`). Confirmed
+in a headless client: threw rocks at a zombie and killed it (Monster Hunter
+advancement fired, with crit particles on impact). Try it in the save: take rocks
+from the chest at the showcase and right-click. Code: `items/RockItem.java`,
+`entities/ThrownRockEntity.java`, `init/ModItems.java`. (Minor: the villager
+kid still uses `VillagerKidSnowballGoal`, harmlessly named after snowballs.)
 
 ## 2. Rocketeer / mortarman / saboteur hold a sword
-**Status:** open (`e7cc48bb`: "I want to add textures of weapons to their hands
-instead of a sword").
+**Status:** FIXED / VERIFIED (2026-08-21).
 
-The three new units render a generic sword in hand instead of their own weapon.
-Item textures exist (`d99cd670` "gave images for mortar and rocket, bigger when
-handheld by NPCs"), so this is the entity's held-item / render layer, not the item.
-
-Repro: `scripts/scenario.sh ranged`, then screenshot the trio.
-Code: `client/render/` + `client/render/layer/`, the entities under `entities/`,
-`items/RocketItem.java`, `items/MortarRoundItem.java`.
+Each specialist forces its own weapon into the main hand in `initSpawn()`
+(`setItemSlot(MAINHAND, ...)` — rocketeer→Rocket, mortarman→Mortar Round,
+saboteur→TNT), overriding any stale sword from the config equipment list. The item
+models (`assets/recruits/models/item/rocket.json` etc., with custom third-person
+hand transforms) render correctly via the renderer's `ItemInHandLayer`. Confirmed
+visually: rocketeer holds the red Rocket, saboteur holds TNT. The showcase parade in
+the `recruits-dev` save displays all of them.
 
 ## 3. Settlement walls built in random places
 **Status:** FIXED (2026-08-21). Walls now follow the claim outline consecutively.
@@ -63,11 +61,21 @@ gaps; roads are simple L-paths; the vanilla-village bootstrap places approximate
 footprints from bell/bed/composter scans.
 
 ## 5. Rocketeer explosion / interaction
-**Status:** claimed fixed in `2bd49ed5` ("fixed interaction bug and rocketeer
-explosion bug") — re-verify before closing.
+**Status:** code verified correct (2026-08-21); no crash.
 
-Repro: `scripts/scenario.sh ranged`, let the rocketeer engage the zombie, then
-`scripts/dev.sh errors client`.
+`RocketProjectileEntity` explodes on hit (radius 1.5, `ExplosionInteraction.MOB`,
+8 dmg + 3s fire), discards cleanly with particles/sound, and `shouldBurn()=false`.
+`RecruitRangedRocketAttackGoal` fires at 6–48 blocks with an 8 s cooldown and backs
+the recruit out of its own blast radius. No exception in a full headless boot.
+
+**Note on testing:** a *wild* (un-hired, unowned) recruit is passive by design —
+`AbstractRecruitEntity` only acquires targets via hurt-by / owner-hurt / protect /
+faction goals, so a lone summoned rocketeer will not fire at a passing mob. To see it
+fire, hire it (then command attack), put it in a faction at war, or force it with
+`/data merge entity <rocketeer> {AggroState:2}` next to an enemy. Note that
+server logs do NOT contain sound/explosion events, so verify rocket fire visually,
+not by grepping the log. Summoning a bare `rocket_projectile` does NOT work as a test
+— an `AbstractHurtingProjectile` needs `power` (set by the fire code), not `Motion`.
 
 ---
 

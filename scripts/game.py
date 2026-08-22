@@ -286,10 +286,22 @@ def main(argv):
         text = " ".join(rest)
         for attempt in (1, 2):
             ensure_input(d)
+            if attempt == 1:
+                # close any chat/GUI left open by a previous command so this one can't
+                # get typed into a stale input line
+                tap(d, "Escape")
+                time.sleep(0.3)
             pos = log_size()
-            tap(d, "t")           # open chat
-            time.sleep(0.8)       # the chat screen opens a frame or two later
-            type_text(d, text)
+            # For a command, open chat with the "/" key: it both opens the chat and
+            # inserts the leading slash, so the slash can never be dropped by a race.
+            if text.startswith("/"):
+                tap(d, "slash")
+                time.sleep(0.8)
+                type_text(d, text[1:])
+            else:
+                tap(d, "t")
+                time.sleep(0.8)
+                type_text(d, text)
             time.sleep(0.2)
             tap(d, "Return")
             time.sleep(0.6)

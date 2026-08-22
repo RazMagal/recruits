@@ -32,6 +32,18 @@ Every scenario first runs `doMobSpawning false`, `doDaylightCycle false`,
 cap to 200 (`/recruits admin unitsManager setUnitsCount talhanation 200`) so summons
 are not rejected.
 
+## The showcase save (for a human to look at)
+
+`run/saves/recruits-dev` is parked at a **fix showcase**: loading the world drops
+the player (0/-59/44, facing north) at a red-carpet parade of the specialist units
+(rocketeer/mortarman/saboteur/bowman/recruit, each holding its real weapon, each
+labelled), an info board, a chest of rocks to throw, and the NPC-built town rising
+behind. It is rebuilt by a datapack function committed with the world:
+`datapacks/showcase/data/showcase/functions/build.mcfunction` — run `/reload` then
+`/function showcase:build` to regenerate it (it clears the area and re-places
+everything, then sets spawn). Edit that file for NBT-heavy scenes rather than typing
+long commands through `game.sh` (simulated keystrokes drop characters).
+
 ## Conventions
 
 - Spawn relative to the player (`~ ~ ~4`) so a scenario works wherever you stand.
