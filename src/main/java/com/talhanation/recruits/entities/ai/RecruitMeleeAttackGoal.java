@@ -60,6 +60,11 @@ public class RecruitMeleeAttackGoal extends Goal {
         if (target == null || !target.isAlive()) {
             return false;
         } else if (!this.recruit.getSensing().hasLineOfSight(target)) {
+            // Option 2: drop the target when line of sight is lost so the recruit does not keep
+            // it queued while behind cover. The move-towards goal is also LoS-gated, so once sight
+            // is gone nothing chases; the next search re-acquires only if the target becomes
+            // visible again.
+            this.recruit.setTarget(null);
             return false;
         } else {
             boolean canAttackHoldPos = canAttackHoldPos();
@@ -112,7 +117,8 @@ public class RecruitMeleeAttackGoal extends Goal {
             if (distanceToTarget <= reach && canSee) {
                 if (isNotFollowing) this.recruit.getNavigation().stop();
                 AttackUtil.performAttack(this.recruit, target);
-            } else if (canSee && isNotFollowing && coolDownElapsed) {
+            }
+            else if (canSee && isNotFollowing && coolDownElapsed && !recruit.holdFormation) {
                 this.pathingCooldown = 4 + this.recruit.getRandom().nextInt(4);
 
                 if (distanceToTarget > 2024.0D) {
@@ -130,7 +136,7 @@ public class RecruitMeleeAttackGoal extends Goal {
         LivingEntity target = this.recruit.getTarget();
         if (target != null && pos != null && recruit.getShouldHoldPos()) {
             double distanceToPos = target.distanceToSqr(pos);
-            double ref = recruit.isInFormation ? 169 : 400;
+            double ref = 400;
 
             return distanceToPos < ref;
         }

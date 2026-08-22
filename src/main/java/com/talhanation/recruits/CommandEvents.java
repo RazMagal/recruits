@@ -1,7 +1,9 @@
 package com.talhanation.recruits;
 
-import com.talhanation.recruits.client.ClientManager;
 import com.talhanation.recruits.config.RecruitsServerConfig;
+import com.talhanation.recruits.entities.ai.controller.SmallShipsController;
+import com.talhanation.recruits.entities.ai.controller.siegeengineer.SiegeWeaponCatapultController;
+import com.talhanation.recruits.entities.ai.controller.siegeengineer.SiegeWeaponBallistaController;
 import com.talhanation.recruits.entities.*;
 import com.talhanation.recruits.inventory.CommandMenu;
 import com.talhanation.recruits.network.*;
@@ -30,6 +32,7 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.network.NetworkHooks;
 import net.minecraftforge.registries.ForgeRegistries;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
@@ -45,6 +48,10 @@ public class CommandEvents {
     //7 = forward
     //8 = backward
     public static void onMovementCommand(ServerPlayer player, List<AbstractRecruitEntity> recruits, int movementState, int formation) {
+        onMovementCommand(player, recruits, movementState, formation, false, false);
+    }
+
+    public static void onMovementCommand(ServerPlayer player, List<AbstractRecruitEntity> recruits, int movementState, int formation, boolean tight, boolean holdFormation) {
         if(formation != 0 && (movementState == 2|| movementState == 4 || movementState == 6 || movementState == 7 || movementState == 8)) {
             Vec3 targetPos = null;
 
@@ -63,7 +70,8 @@ public class CommandEvents {
                }
 
                case 7 -> {//forward
-                   Vec3 center = FormationUtils.getGeometricMedian(recruits, (ServerLevel) player.getCommandSenderWorld());
+                   Vec3 center = getSavedFormationCenter(player);
+                   if(center == null) center = FormationUtils.getGeometricMedian(recruits, (ServerLevel) player.getCommandSenderWorld());
                    Vec3 forward = player.getForward();
                    Vec3 pos = center.add(forward.scale(getForwardScale(recruits)));
                    BlockPos blockPos = FormationUtils.getPositionOrSurface(
@@ -75,7 +83,8 @@ public class CommandEvents {
                }
 
                case 8 -> {//backward
-                   Vec3 center = FormationUtils.getGeometricMedian(recruits, (ServerLevel) player.getCommandSenderWorld());
+                   Vec3 center = getSavedFormationCenter(player);
+                   if(center == null) center = FormationUtils.getGeometricMedian(recruits, (ServerLevel) player.getCommandSenderWorld());
                    Vec3 forward = player.getForward();
                    Vec3 pos = center.add(forward.scale(-getForwardScale(recruits)));
                    BlockPos blockPos = FormationUtils.getPositionOrSurface(
@@ -86,7 +95,7 @@ public class CommandEvents {
                    targetPos = new Vec3(pos.x, blockPos.getY(), pos.z);
                }
             }
-            applyFormation(formation, recruits, player, targetPos);
+            applyFormation(formation, recruits, player, targetPos, tight, holdFormation);
         }
         else{
             for(AbstractRecruitEntity recruit : recruits){
@@ -165,6 +174,7 @@ public class CommandEvents {
                     }
                 }
                 recruit.isInFormation = false;
+                recruit.holdFormation = false;
             }
 
         }
@@ -173,6 +183,8 @@ public class CommandEvents {
              if (recruit.getShouldMount()) recruit.setShouldMount(false);
 
              checkPatrolLeaderState(recruit);
+             recruit.clearTarget();
+
              recruit.forcedUpkeep = false;
          }
     }
@@ -180,37 +192,77 @@ public class CommandEvents {
     private static double getForwardScale(List<AbstractRecruitEntity> recruits) {
         for (AbstractRecruitEntity recruit : recruits){
             if(recruit instanceof CaptainEntity) return getForwardScale(recruit);
+            if(recruit instanceof SiegeEngineerEntity) return getForwardScale(recruit);
         }
         return 10;
     }
     private static double getForwardScale(AbstractRecruitEntity recruit) {
-        return (recruit instanceof CaptainEntity captain && captain.smallShipsController.ship != null && captain.smallShipsController.ship.isCaptainDriver()) ? 25 : 10;
+        if(recruit instanceof CaptainEntity captain && captain.smallShipsController.ship != null && captain.smallShipsController.ship.isCaptainDriver()) return 25;
+        if(recruit instanceof SiegeEngineerEntity siegeEngineer && siegeEngineer.siegeController.getSiegeEntity() != null) return 20;
+        return 10;
     }
     public static void applyFormation(int formation, List<AbstractRecruitEntity> recruits, ServerPlayer player, Vec3 targetPos) {
+        applyFormation(formation, recruits, player, targetPos, false, false);
+    }
+
+    public static void applyFormation(int formation, List<AbstractRecruitEntity> recruits, ServerPlayer player, Vec3 targetPos, boolean tight, boolean holdFormation) {
+        saveFormationCenter(player, targetPos);
+        double spacingMultiplier = tight ? 0.5 : 1.0;
         switch (formation){
             case 1 ->{//LINE UP
-                FormationUtils.lineUpFormation(player, recruits, targetPos);
+                FormationUtils.lineUpFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 2 ->{//SQUARE
-                FormationUtils.squareFormation(player, recruits, targetPos);
+                FormationUtils.squareFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 3 ->{//TRIANGLE
-                FormationUtils.triangleFormation(player, recruits, targetPos);
+                FormationUtils.triangleFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 4 ->{//HOLLOW CIRCLE
-                FormationUtils.hollowCircleFormation(player, recruits, targetPos);
+                FormationUtils.hollowCircleFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 5 ->{//HOLLOW SQUARE
-                FormationUtils.hollowSquareFormation(player, recruits, targetPos);
+                FormationUtils.hollowSquareFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 6 ->{//V Formation
-                FormationUtils.vFormation(player, recruits, targetPos);
+                FormationUtils.vFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 7 ->{//CIRCLE
-                FormationUtils.circleFormation(player, recruits, targetPos);
+                FormationUtils.circleFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
             }
             case 8 ->{//MOVEMENT
-                FormationUtils.movementFormation(player, recruits, targetPos);
+                FormationUtils.movementFormation(player, recruits, targetPos, spacingMultiplier, holdFormation);
+            }
+        }
+    }
+
+    public static void onFaceCommand(ServerPlayer player, List<AbstractRecruitEntity> recruits, int formation, boolean tight, boolean hold) {
+        if(recruits.isEmpty()) return;
+
+        if(formation != 0) {
+            Vec3 targetPos = getSavedFormationCenter(player);
+            if(targetPos == null) targetPos = FormationUtils.getGeometricMedian(recruits, (ServerLevel) player.getCommandSenderWorld());
+            applyFormation(formation, recruits, player, targetPos, tight, hold);
+        } else {
+            // Without formation: hold current position
+            for(AbstractRecruitEntity recruit : recruits) {
+                recruit.setHoldPos(recruit.position());
+                recruit.setFollowState(3);
+            }
+        }
+
+        for(AbstractRecruitEntity recruit : recruits) {
+            recruit.ownerRot = player.getYRot();
+            recruit.rotateTicks = 40;
+
+            // Captain with ship: rotate the ship
+            if(recruit instanceof CaptainEntity captain && captain.smallShipsController.ship != null && captain.smallShipsController.ship.isCaptainDriver()) {
+                captain.smallShipsController.startFaceRotation(player.getYRot());
+            }
+
+            // SiegeEngineer with siege weapon: rotate the siege weapon
+            if(recruit instanceof SiegeEngineerEntity siegeEngineer && siegeEngineer.siegeController.getSiegeEntity() != null) {
+                siegeEngineer.siegeController.startFaceRotation(player.getYRot());
             }
         }
     }
@@ -327,16 +379,50 @@ public class CommandEvents {
             AbstractRecruitEntity recruit = list.get(i);
             LivingEntity target = validTargets.get(i % validTargets.size());
             recruit.setTarget(target);
-            recruit.setHoldPos(target.position());
+            recruit.setHoldPos(getEngageHoldPos(recruit, target));
             recruit.setFollowState(3);
         }
+    }
+
+    private static Vec3 getEngageHoldPos(AbstractRecruitEntity recruit, LivingEntity target) {
+        double maxRange = -1;
+
+        if (recruit instanceof SiegeEngineerEntity siegeEngineer) {
+            if (siegeEngineer.siegeController == siegeEngineer.catapultController) {
+                maxRange = Math.sqrt(SiegeWeaponCatapultController.MAX_ENGAGE_DISTANCE); // ~137
+            } else if (siegeEngineer.siegeController == siegeEngineer.ballistaController) {
+                maxRange = Math.sqrt(SiegeWeaponBallistaController.MAX_ENGAGE_DISTANCE); // ~89
+            }
+        }
+        else if (recruit instanceof CaptainEntity captain) {
+            if (captain.smallShipsController != null && captain.smallShipsController.ship != null) {
+                maxRange = Math.sqrt(captain.smallShipsController.attackRange); // ~67
+            }
+        } else if (recruit instanceof BowmanEntity) {
+            maxRange = 44.0;
+        } else if (recruit instanceof CrossBowmanEntity) {
+            maxRange = Math.sqrt(3500);
+        }
+
+        if (maxRange <= 0) return target.position();
+
+        double holdRange = maxRange * 0.75;
+        Vec3 toTarget = target.position().subtract(recruit.position());
+        double dist = toTarget.horizontalDistance();
+
+        if (dist <= holdRange) {
+            return recruit.position();
+        }
+
+        Vec3 dir = toTarget.multiply(1 / dist, 0, 1 / dist);
+        return recruit.position().add(dir.scale(holdRange));
     }
 
     public static void onStrategicFireCommand(Player player, UUID player_uuid, AbstractRecruitEntity recruit, UUID group, boolean should) {
         if (recruit.isEffectedByCommand(player_uuid, group)){
 
             if (recruit instanceof IStrategicFire bowman){
-                HitResult hitResult = player.pick(100, 1F, false);
+                HitResult hitResult = player.pick(200, 1F, true);
                 bowman.setShouldStrategicFire(should);
                 if (hitResult != null) {
                     if (hitResult.getType() == HitResult.Type.BLOCK) {
@@ -482,6 +568,30 @@ public class CommandEvents {
 
         nbt.putIntArray( "FormationPos", pos);
         playerNBT.put(Player.PERSISTED_NBT_TAG, nbt);
+    }
+
+    public static void saveFormationCenter(Player player, Vec3 center) {
+        CompoundTag playerNBT = player.getPersistentData();
+        CompoundTag nbt = playerNBT.getCompound(Player.PERSISTED_NBT_TAG);
+
+        nbt.putDouble("FormationCenterX", center.x);
+        nbt.putDouble("FormationCenterY", center.y);
+        nbt.putDouble("FormationCenterZ", center.z);
+        playerNBT.put(Player.PERSISTED_NBT_TAG, nbt);
+    }
+
+    @Nullable
+    public static Vec3 getSavedFormationCenter(Player player) {
+        CompoundTag playerNBT = player.getPersistentData();
+        CompoundTag nbt = playerNBT.getCompound(Player.PERSISTED_NBT_TAG);
+
+        if(!nbt.contains("FormationCenterX")) return null;
+
+        return new Vec3(
+                nbt.getDouble("FormationCenterX"),
+                nbt.getDouble("FormationCenterY"),
+                nbt.getDouble("FormationCenterZ")
+        );
     }
 
     public static boolean handleRecruiting(Player player, RecruitsGroup group, AbstractRecruitEntity recruit, boolean message){

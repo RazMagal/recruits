@@ -10,18 +10,16 @@ import net.minecraftforge.network.NetworkEvent;
 import java.util.Objects;
 import java.util.UUID;
 
-
 public class MessagePatrolLeaderSetPatrollingSpeed implements Message<MessagePatrolLeaderSetPatrollingSpeed> {
 
     private UUID recruit;
-    private boolean fast;
+    private byte speed; // 0 = SLOW, 1 = NORMAL, 2 = FAST
 
-    public MessagePatrolLeaderSetPatrollingSpeed() {
-    }
+    public MessagePatrolLeaderSetPatrollingSpeed() {}
 
-    public MessagePatrolLeaderSetPatrollingSpeed(UUID recruit, boolean fast) {
+    public MessagePatrolLeaderSetPatrollingSpeed(UUID recruit, byte speed) {
         this.recruit = recruit;
-        this.fast = fast;
+        this.speed = speed;
     }
 
     public Dist getExecutingSide() {
@@ -33,18 +31,18 @@ public class MessagePatrolLeaderSetPatrollingSpeed implements Message<MessagePat
         player.getCommandSenderWorld().getEntitiesOfClass(
                 AbstractLeaderEntity.class,
                 context.getSender().getBoundingBox().inflate(100.0D),
-                (recruit) -> recruit.getUUID().equals(this.recruit)
-        ).forEach((leader) -> leader.setFastPatrolling(this.fast));
+                recruit -> recruit.getUUID().equals(this.recruit)
+        ).forEach(leader -> leader.setPatrolSpeed(this.speed));
     }
 
     public MessagePatrolLeaderSetPatrollingSpeed fromBytes(FriendlyByteBuf buf) {
         this.recruit = buf.readUUID();
-        this.fast = buf.readBoolean();
+        this.speed = buf.readByte();
         return this;
     }
 
     public void toBytes(FriendlyByteBuf buf) {
         buf.writeUUID(this.recruit);
-        buf.writeBoolean(this.fast);
+        buf.writeByte(this.speed);
     }
 }

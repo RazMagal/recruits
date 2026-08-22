@@ -30,5 +30,6 @@ public class AttributeEvent {
         event.put(ModEntityTypes.ROCKETEER.get(), RocketeerEntity.setAttributes().build());
         event.put(ModEntityTypes.MORTARMAN.get(), MortarmanEntity.setAttributes().build());
         event.put(ModEntityTypes.SABOTEUR.get(), SaboteurEntity.setAttributes().build());
+        event.put(ModEntityTypes.SIEGE_ENGINEER.get(), SiegeEngineerEntity.setAttributes().build());
     }
 }

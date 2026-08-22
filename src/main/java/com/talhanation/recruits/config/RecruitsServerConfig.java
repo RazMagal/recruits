@@ -68,7 +68,6 @@ public class RecruitsServerConfig {
     public static ForgeConfigSpec.BooleanValue UseAsyncPathfinding;
     public static ForgeConfigSpec.IntValue AsyncPathfindingThreadsCount;
     public static ForgeConfigSpec.BooleanValue UseAsyncTargetFinding;
-    public static ForgeConfigSpec.IntValue AsyncTargetFindingThreadsCount;
     public static ForgeConfigSpec.IntValue MaxPlayersInFaction;
     public static ForgeConfigSpec.IntValue MaxNPCsInFaction;
     public static ForgeConfigSpec.BooleanValue ShouldFactionEditingBeAllowed;
@@ -84,6 +83,7 @@ public class RecruitsServerConfig {
     public static ForgeConfigSpec.BooleanValue CascadeThePriceOfClaims;
     public static ForgeConfigSpec.IntValue ClaimingCost;
     public static ForgeConfigSpec.IntValue ChunkCost;
+    public static ForgeConfigSpec.IntValue MaxClaimChunks;
     public static ForgeConfigSpec.IntValue SiegeClaimsRecruitsAmount;
     public static ForgeConfigSpec.IntValue SiegeClaimsConquerTime;
     public static ForgeConfigSpec.BooleanValue EnableNpcFactions;
@@ -126,13 +126,17 @@ public class RecruitsServerConfig {
     public static ForgeConfigSpec.BooleanValue ShouldProfessionBlocksTrade;
     public static ForgeConfigSpec.BooleanValue NobleVillagerSpawn;
     public static ForgeConfigSpec.BooleanValue AllowClaiming;
+    public static ForgeConfigSpec.BooleanValue FogOfWarEnabled;
     public static ForgeConfigSpec.BooleanValue RecruitsStarving;
+    public static ForgeConfigSpec.BooleanValue RecruitsUpdateHungerAndMorale;
+    public static ForgeConfigSpec.BooleanValue SiegeRequiresOwnerOnline;
+
     public static ArrayList<String> TARGET_BLACKLIST = new ArrayList<>(
             Arrays.asList("minecraft:creeper", "minecraft:ghast", "minecraft:enderman", "minecraft:zombified_piglin", "corpse:corpse", "minecraft:armorstand"));
     public static ArrayList<String> FOOD_BLACKLIST = new ArrayList<>(
             Arrays.asList("minecraft:poisonous_potato", "minecraft:spider_eye", "minecraft:pufferfish"));
     public static ArrayList<String> MOUNTS = new ArrayList<>(
-            Arrays.asList("minecraft:mule", "minecraft:donkey", "minecraft:horse", "minecraft:llama", "minecraft:pig", "minecraft:boat", "minecraft:minecart", "smallships:cog", "smallships:brigg", "smallships:galley", "smallships:drakkar", "camels:camel"));
+            Arrays.asList("minecraft:camel", "minecraft:mule", "minecraft:donkey", "minecraft:horse", "minecraft:llama", "minecraft:pig", "minecraft:boat", "minecraft:minecart", "smallships:cog", "smallships:brigg", "smallships:galley", "smallships:drakkar", "siegeweapons:catapult", "siegeweapons:ballista"));
     public static ArrayList<List<String>> START_EQUIPMENT_RECRUIT = new ArrayList<>(
             List.of(Arrays.asList("minecraft:wooden_sword", "", "", "", "", ""),
                     Arrays.asList("minecraft:stone_sword", "", "", "", "", "")
@@ -397,7 +401,7 @@ public class RecruitsServerConfig {
                 .define("RecruitsChunkLoading", true);
 
         RecruitsStarving = BUILDER.comment("""
-                        RecruitsChunkLoading
+                        RecruitsStarving
                         \t(takes effect after restart)
                         \t
                         Should recruit-starve to death if their hunger drops to 0 ?
@@ -405,6 +409,16 @@ public class RecruitsServerConfig {
 
                 .worldRestart()
                 .define("RecruitsStarving", false);
+
+        RecruitsUpdateHungerAndMorale = BUILDER.comment("""
+                        RecruitsStarving
+                        \t(takes effect after restart)
+                        \t
+                        Should recruits update hunger and morale state?
+                        default: false""")
+
+                .worldRestart()
+                .define("RecruitsUpdateHungerAndMorale", true);
         /*
         Village Config
          */
@@ -839,7 +853,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: true""")
                 .worldRestart()
-                .define("UsePathfindingAsync", true);
+                .define("UseAsyncPathfinding", true);
 
         AsyncPathfindingThreadsCount = BUILDER.comment("""
                         How much threads to use for pathfinding.
@@ -848,27 +862,7 @@ public class RecruitsServerConfig {
                         \t(takes effect after restart)
                         \tdefault: 1""")
                 .worldRestart()
-                .defineInRange("AsyncPathfindingThreads", 1, 1, Runtime.getRuntime().availableProcessors());
-
-        UseAsyncTargetFinding = BUILDER.comment("""
-                        Use asynchronous target finding run on multithread executor.
-                        Improves TPS on huge numbers of recruits (and somehow FPS) a lot,
-                            but useless if machine has only one physical core available.
-                        Can lead to some small delays in target finding (recruits finding who to attack),
-                            but I have seen none of case when I was testing so should work fine.
-                        \t(takes effect after restart)
-                        \tdefault: true""")
-                .worldRestart()
-                .define("UseTargetFindingAsync", true);
-
-        AsyncTargetFindingThreadsCount = BUILDER.comment("""
-                        How much threads to use for target finding.
-                        Needs to be calibrated manually.
-                        Usually good value is n/6, where n is amount of logical cores (threads) you have on CPU.
-                        \t(takes effect after restart)
-                        \tdefault: 1""")
-                .worldRestart()
-                .defineInRange("AsyncTargetFindingThreads", 1, 1, Runtime.getRuntime().availableProcessors());
+                .defineInRange("AsyncPathfindingThreadsCount", 1, 1, Runtime.getRuntime().availableProcessors());
 
         BUILDER.pop();
         BUILDER.pop();
@@ -895,6 +889,14 @@ public class RecruitsServerConfig {
                 .worldRestart()
                 .defineInRange("ChunkCost", 15, 0, 1453);
 
+        MaxClaimChunks = BUILDER.comment("""
+                        The maximum amount of chunks a single claim territory can contain.
+                        The default claim area is 5x5 chunks, so values below 25 are not allowed.
+                        \t(takes effect after restart)
+                        \tdefault: 50""")
+                .worldRestart()
+                .defineInRange("MaxClaimChunks", 50, 25, 4096);
+
         CascadeThePriceOfClaims = BUILDER.comment("""
                         Should the price of claiming an area increase by the specified amount?
                         Example: 1 Faction has already one Claim, the second would cost 2 x 64 = 128.
@@ -917,6 +919,14 @@ public class RecruitsServerConfig {
                 .worldRestart()
                 .define("ExplosionBreaksBlocksInClaims", false);
 
+        SiegeRequiresOwnerOnline = BUILDER.comment("""
+                        Should a siege only be allowed to start when the claim owner (player) is currently online?
+                        If enabled and the owner is offline, attackers cannot initiate a siege.
+                        \\t(takes effect after restart)
+                        \\tdefault: false""")
+                .worldRestart()
+                .define("SiegeRequiresOwnerOnline", false);
+
         SiegeClaimsRecruitsAmount = BUILDER.comment("""
                         The amount of man power that is required to start a siege on a Claim.
                         \t(takes effect after restart)
@@ -930,6 +940,13 @@ public class RecruitsServerConfig {
                         \tdefault: 10""")
                 .worldRestart()
                 .defineInRange("SiegeClaimsConquerTime", 10, 0, 1453);
+
+        FogOfWarEnabled = BUILDER.comment("""
+                        Should claims inside unexplored (fog-of-war) chunks be hidden on the world map?
+                        \t(takes effect after restart)
+                        \tdefault: true""")
+                .worldRestart()
+                .define("FogOfWarEnabled", true);
 
         BUILDER.pop();
         BUILDER.comment("NPC Factions Config:").push("NpcFactions");

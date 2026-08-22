@@ -33,18 +33,32 @@ public class FormationUtils {
         return new Vec3(blockPos.getX(), blockPos.getY(), blockPos.getZ());
 
     }
-    public static void movementFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
+
+    public static void movementFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, boolean hold) {
+        movementFormation(player, recruits, targetPos, 1.0, hold);
+    }
+
+    public static void movementFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
         float yaw = player.getYRot();
         Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
-        lineFormation(forward, recruits, targetPos, 3, 2.0D);
+        lineFormation(forward, recruits, targetPos, 3, 2.0D * spacingMultiplier, hold);
     }
 
     public static void lineUpFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
+        lineUpFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void lineUpFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
         float yaw = player.getYRot();
         Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
-        lineFormation(forward, recruits, targetPos, 20, 1.75D);
+        int maxInRow = recruits.size() <= 20 ? recruits.size() : (recruits.size() + 1) / 2;
+        lineFormation(forward, recruits, targetPos, maxInRow, 1.75D * spacingMultiplier, hold);
     }
+
     public static void lineFormation(Vec3 forward, List<AbstractRecruitEntity> recruits, Vec3 targetPos, int maxInRow, double spacing) {
+        lineFormation(forward, recruits, targetPos, maxInRow, spacing, false);
+    }
+    public static void lineFormation(Vec3 forward, List<AbstractRecruitEntity> recruits, Vec3 targetPos, int maxInRow, double spacing, boolean hold) {
         Vec3 left = new Vec3(-forward.z, forward.y, forward.x);
 
         List<FormationPosition> possiblePositions = new ArrayList<>();
@@ -56,6 +70,8 @@ public class FormationUtils {
             }
         }
 
+        double rowDistance = spacing * 1.75;
+
         for (int i = 0; i < recruits.size(); i++) {
             int row = i / maxInRow;
             int recruitsInCurrentRow = Math.min(maxInRow, recruits.size() - row * maxInRow);
@@ -63,7 +79,7 @@ public class FormationUtils {
 
             double centerOffset = (recruitsInCurrentRow - 1) / 2.0;
 
-            Vec3 basePos = targetPos.add(forward.scale(-3 * row));
+            Vec3 basePos = targetPos.add(forward.scale(-rowDistance * row));
             Vec3 offset = left.scale((positionInRow - centerOffset) * spacing);
 
             Vec3 recruitPos = basePos.add(offset);
@@ -99,16 +115,26 @@ public class FormationUtils {
                 //recruit.ownerRot = player.getYRot();
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
     public static void squareFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
-        float yaw = player.getYRot();
-        Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
-        squareFormation(forward, recruits, targetPos, 2.5);
+        squareFormation(player, recruits, targetPos, 1.0, false);
+    }
+    public static void squareFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, boolean hold) {
+        squareFormation(player, recruits, targetPos, 1.0, hold);
     }
 
+    public static void squareFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
+        float yaw = player.getYRot();
+        Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
+        squareFormation(forward, recruits, targetPos, 2.5 * spacingMultiplier, hold);
+    }
     public static void squareFormation(Vec3 forward, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacing) {
+        squareFormation(forward, recruits, targetPos, spacing, false);
+    }
+    public static void squareFormation(Vec3 forward, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacing, boolean hold) {
         Vec3 left = new Vec3(-forward.z, forward.y, forward.x);
 
         for(AbstractRecruitEntity rec : recruits){
@@ -164,6 +190,7 @@ public class FormationUtils {
                 //recruit.ownerRot = forwar;
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
@@ -171,11 +198,15 @@ public class FormationUtils {
 
 
     public static void triangleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
+        triangleFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void triangleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
         float yaw = player.getYRot();
         Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
         Vec3 left = new Vec3(-forward.z, forward.y, forward.x);
 
-        double spacing = 2.5;
+        double spacing = 2.5 * spacingMultiplier;
         int numRecruits = recruits.size();
 
         for(AbstractRecruitEntity rec : recruits){
@@ -185,13 +216,15 @@ public class FormationUtils {
             }
         }
 
+        double rowDistance = spacing * 1.5;
+
         List<FormationPosition> possiblePositions = new ArrayList<>();
 
         int index = 0;
         int rowCount = 1;
         while (index < numRecruits) {
             for (int positionInRow = 0; positionInRow < rowCount && index < numRecruits; positionInRow++, index++) {
-                Vec3 basePos = targetPos.add(forward.scale(-3 * (rowCount - 1)));
+                Vec3 basePos = targetPos.add(forward.scale(-rowDistance * (rowCount - 1)));
                 Vec3 offset = left.scale((positionInRow - (rowCount - 1) / 2F) * spacing);
 
                 Vec3 recruitPos = basePos.add(offset);
@@ -229,12 +262,17 @@ public class FormationUtils {
                 recruit.ownerRot = player.getYRot();
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
 
     public static void hollowCircleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
-        double spacing = 2.5; // Distance between recruits in the circle
+        hollowCircleFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void hollowCircleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
+        double spacing = 2.5 * spacingMultiplier;
         int numRecruits = recruits.size();
 
         for(AbstractRecruitEntity rec : recruits){
@@ -287,11 +325,17 @@ public class FormationUtils {
                 recruit.ownerRot = player.getYRot();
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
+
     public static void circleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
-        double spacing = 2.5; // Abstand zwischen den Rekruten in jedem Ring
+        circleFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void circleFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
+        double spacing = 2.5 * spacingMultiplier; // Abstand zwischen den Rekruten in jedem Ring
         int numRecruits = recruits.size();
 
         for(AbstractRecruitEntity rec : recruits){
@@ -369,17 +413,22 @@ public class FormationUtils {
                 recruit.ownerRot = player.getYRot();
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
 
     public static void hollowSquareFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
+        hollowSquareFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void hollowSquareFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
         float yaw = player.getYRot();
         Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
         Vec3 left = new Vec3(-forward.z, forward.y, forward.x);
 
         int recruitsPerSide = Math.max(2, recruits.size() / 4); // Ensure at least 2 recruits per side
-        double spacing = 2.5;
+        double spacing = 2.5 * spacingMultiplier;
 
         for(AbstractRecruitEntity rec : recruits){
             if(rec instanceof CaptainEntity captain && captain.smallShipsController.ship != null && captain.smallShipsController.ship.isCaptainDriver()){
@@ -442,17 +491,22 @@ public class FormationUtils {
                 recruit.ownerRot = player.getYRot();
                 recruit.setFollowState(3);
                 recruit.isInFormation = true;
+                recruit.holdFormation = hold;
             }
         }
     }
 
 
     public static void vFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos) {
+        vFormation(player, recruits, targetPos, 1.0, false);
+    }
+
+    public static void vFormation(ServerPlayer player, List<AbstractRecruitEntity> recruits, Vec3 targetPos, double spacingMultiplier, boolean hold) {
         float yaw = player.getYRot();
         Vec3 forward = new Vec3(-Math.sin(Math.toRadians(yaw)), 0, Math.cos(Math.toRadians(yaw)));
         Vec3 left = new Vec3(-forward.z, forward.y, forward.x);
 
-        double spacing = 2.5;
+        double spacing = 2.5 * spacingMultiplier;
         int recruitsPerWing = recruits.size() / 2;
 
         for(AbstractRecruitEntity rec : recruits){
@@ -495,6 +549,7 @@ public class FormationUtils {
             recruit.ownerRot = player.getYRot();
             recruit.setFollowState(3);
             recruit.isInFormation = true;
+            recruit.holdFormation = hold;
         }
     }
 
@@ -509,6 +564,8 @@ public class FormationUtils {
     }
 
     public static Vec3 getCenterOfPositions(List<LivingEntity> recruits, ServerLevel level) {
+        if (recruits.isEmpty()) return Vec3.ZERO;
+
         double sumX = 0;
         double sumY = 0;
         double sumZ = 0;

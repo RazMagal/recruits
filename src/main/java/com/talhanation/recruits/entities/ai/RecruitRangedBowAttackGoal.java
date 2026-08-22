@@ -46,7 +46,7 @@ public class RecruitRangedBowAttackGoal<T extends BowmanEntity> extends Goal {
         if (livingentity != null && livingentity.isAlive()) {
             if(!isHoldingBow(this.recruit)){
                 recruit.switchMainHandItem(RecruitRangedBowAttackGoal::isBow);
-                
+
                 return false;
             }
 
@@ -59,6 +59,10 @@ public class RecruitRangedBowAttackGoal<T extends BowmanEntity> extends Goal {
             boolean notPassive = this.recruit.getState() != 3;
             boolean notNeedsToGetFood = !this.recruit.needsToGetFood();
             boolean canSee = this.recruit.getSensing().hasLineOfSight(target);
+            // Option 2: only engage targets that are actually visible. Without line of sight
+            // the target is dropped so the recruit does not chase enemies behind walls.
+            // (LoS in the area search is disabled; this goal-level check is the single source
+            // of truth for "may I act on this target".)
             if(!canSee){
                 recruit.setTarget(null);
                 return false;
@@ -70,7 +74,7 @@ public class RecruitRangedBowAttackGoal<T extends BowmanEntity> extends Goal {
     }
 
     public static boolean isHoldingBow(LivingEntity mob) {
-         return mob.isHolding(RecruitRangedBowAttackGoal::isBow);
+        return mob.isHolding(RecruitRangedBowAttackGoal::isBow);
     }
 
     public static boolean isBow(ItemStack stack){
@@ -126,7 +130,7 @@ public class RecruitRangedBowAttackGoal<T extends BowmanEntity> extends Goal {
                 handleFollow(this.recruit.getOwner(), inRange, isFar, isClose);
             }
             else if(this.recruit.getShouldHoldPos() && this.recruit.getHoldPos() != null){
-                handleHoldPos(this.recruit.getHoldPos(), inRange, isFar, isClose);
+                handleHoldPos(this.recruit.getHoldPos(), inRange);
             }
             else {
                 handleWander(inRange, isFar, isClose);
@@ -181,23 +185,14 @@ public class RecruitRangedBowAttackGoal<T extends BowmanEntity> extends Goal {
             if (isFar) this.recruit.getNavigation().moveTo(target, this.speedModifier);
             if (isClose) this.recruit.fleeEntity(target);
         }
-        //if (!ownerClose) {
-        //    this.recruit.getNavigation().moveTo(owner, this.speedModifier);
-        //}
     }
 
-    private void handleHoldPos(@NotNull Vec3 pos, boolean inRange, boolean isFar, boolean isClose){
+    private void handleHoldPos(@NotNull Vec3 pos, boolean inRange){
         boolean posClose = pos.distanceToSqr(this.recruit.position()) <= 50;
 
         if (posClose) {
             if (inRange) this.recruit.getNavigation().stop();
         }
-        else {
-            //this.recruit.getNavigation().moveTo(pos.getX(), pos.getY(), pos.getZ(), 1);
-        }
-        //if (!ownerClose) {
-        //    this.recruit.getNavigation().moveTo(owner, this.speedModifier);
-        //}
     }
 
     private void handleWander(boolean inRange, boolean isFar, boolean isClose){
