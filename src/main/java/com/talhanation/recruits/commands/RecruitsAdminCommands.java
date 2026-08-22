@@ -737,7 +737,7 @@ public class RecruitsAdminCommands {
                 )
                 .then(Commands.literal("setTier")
                     .then(Commands.argument("Faction", TeamArgument.team())
-                        .then(Commands.argument("Tier", IntegerArgumentType.integer(0, 2))
+                        .then(Commands.argument("Tier", IntegerArgumentType.integer(0, 3))
                             .executes(ctx -> settlementSetTier(ctx))))
                 )
                 .then(Commands.literal("infoAll")
@@ -848,25 +848,27 @@ public class RecruitsAdminCommands {
             long tick = level.getGameTime();
             BlockPos center = faction.getVillageCenter() != null ? faction.getVillageCenter() : ctx.getSource().getPlayerOrException().blockPosition();
 
-            // Add prerequisite structures to reach the target tier
-            if (targetTier >= 0 && data.getCountOf(SettlementStructureType.TOWN_HALL) == 0) {
-                data.addStructure(new SettlementStructure(SettlementStructureType.TOWN_HALL, center, 0, tick));
-            }
+            // Add prerequisite structures to reach the target tier (debug aid: entries only,
+            // nothing is placed in the world; wall requirements are satisfied by flagging the ring complete)
+            java.util.function.BiConsumer<SettlementStructureType, Integer> ensure = (type, n) -> {
+                while (data.getCountOf(type) < n) data.addStructure(new SettlementStructure(type, center, 0, tick));
+            };
             if (targetTier >= 1) {
-                while (data.getCountOf(SettlementStructureType.HOUSE) < 3) {
-                    data.addStructure(new SettlementStructure(SettlementStructureType.HOUSE, center, 0, tick));
-                }
-                while (data.getCountOf(SettlementStructureType.FARM) < 2) {
-                    data.addStructure(new SettlementStructure(SettlementStructureType.FARM, center, 0, tick));
-                }
+                ensure.accept(SettlementStructureType.TOWN_HALL, 1);
+                ensure.accept(SettlementStructureType.HOUSE, 3);
+                ensure.accept(SettlementStructureType.FARM, 2);
+                ensure.accept(SettlementStructureType.WELL, 1);
             }
             if (targetTier >= 2) {
-                while (data.getCountOf(SettlementStructureType.BARRACKS) < 1) {
-                    data.addStructure(new SettlementStructure(SettlementStructureType.BARRACKS, center, 0, tick));
-                }
-                while (data.getCountOf(SettlementStructureType.WALL_SEGMENT) < 4) {
-                    data.addStructure(new SettlementStructure(SettlementStructureType.WALL_SEGMENT, center, 0, tick));
-                }
+                ensure.accept(SettlementStructureType.BARRACKS, 1);
+                ensure.accept(SettlementStructureType.MARKET, 1);
+                ensure.accept(SettlementStructureType.WATCHTOWER, 1);
+                data.setWallStats(data.getWallEdgesTotal(), 0, true);
+            }
+            if (targetTier >= 3) {
+                ensure.accept(SettlementStructureType.CORNER_TOWER, 2);
+                ensure.accept(SettlementStructureType.FORGE, 1);
+                ensure.accept(SettlementStructureType.STABLES, 1);
             }
 
             FactionEvents.recruitsFactionManager.save(level);

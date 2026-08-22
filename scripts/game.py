@@ -303,8 +303,10 @@ def main(argv):
                 print(f"game.py: no chat response to {text!r}, unsticking and retrying",
                       file=sys.stderr)
                 unstick(d)
-        print(f"game.py: command {text!r} produced no chat response", file=sys.stderr)
-        sys.exit(1)
+        # Some commands are legitimately silent (e.g. /gamemode when already in that mode),
+        # so after one unstick+retry we assume it went through rather than abort a scenario.
+        print(f"game.py: warning: {text!r} produced no chat response (sent twice)", file=sys.stderr)
+        sys.exit(0)
     elif cmd == "click":
         focus(d)
         click(d, float(rest[0]), float(rest[1]),

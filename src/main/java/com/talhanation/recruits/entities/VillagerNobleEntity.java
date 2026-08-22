@@ -448,7 +448,7 @@ public class VillagerNobleEntity extends AbstractRecruitEntity implements ICanTr
                 }
             }
 
-            Main.LOGGER.info("Noble '{}' created NPC faction '{}' with {} villagers.", this.getName().getString(), displayName, nearbyVillagers.size());
+            Main.LOGGER.info("Noble '{}' created NPC faction '{}' [team={}] with {} villagers.", this.getName().getString(), displayName, teamName, nearbyVillagers.size());
         }
     }
 

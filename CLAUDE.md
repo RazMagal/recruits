@@ -46,7 +46,12 @@ client before compiling.
 - `client/` — ~98 screens (command, faction, diplomacy, group, worldmap, overlay),
   models, renderers, skin layers.
 - `world/` — `RecruitsClaim*`, `RecruitsFaction*`, `RecruitsDiplomacyManager`,
-  `RecruitsGroup`, `RecruitsRoute`, `*SaveData` (NBT persistence).
+  `RecruitsGroup`, `RecruitsRoute`, `*SaveData` (NBT persistence). NPC settlements:
+  `SettlementBuilder` (siting/roads), `SettlementData`/`SettlementStructure*` (state,
+  tiers), and `world/settlement/` (`SettlementGenerators` procedural blueprints,
+  `StructureCanvas` rotated block buffer, `SettlementPalette` biome blocks,
+  `WallPlanner` claim-outline walls). Drive with
+  `scripts/scenario.sh npcfaction`.
 - `events/` — top-level `@Mod.EventBusSubscriber` classes (`FactionEvents`,
   `ClaimEvents`, `RecruitEvents`, `VillagerEvents`, `PillagerEvents`, …).
 - `init/` — registries (`ModEntityTypes`, `ModItems`, `ModBlocks`, `ModScreens`,

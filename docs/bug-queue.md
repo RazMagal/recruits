@@ -32,20 +32,35 @@ Code: `client/render/` + `client/render/layer/`, the entities under `entities/`,
 `items/RocketItem.java`, `items/MortarRoundItem.java`.
 
 ## 3. Settlement walls built in random places
-**Status:** open (`2e1be365`: "WIP walls are built in random places and not
-consecutively").
+**Status:** FIXED (2026-08-21). Walls now follow the claim outline consecutively.
 
-Wall segments are placed scattered instead of forming a continuous perimeter.
-Code: `world/SettlementBuilder.java`, `world/SettlementStructure.java`,
-`world/SettlementStructureType.java`, `world/SettlementData.java`.
+`world/settlement/WallPlanner.java` derives the claim's boundary edges, walks them
+into an ordered ring, and the builder lays each segment adjacent to the last so the
+wall grows as a continuous curtain. Gates are sited where roads leave town, corner
+towers at the convex corners. Segment base height is taken from the open ground only,
+so a boundary building no longer levers a segment up onto its roof. Verified: a
+full ring of `WALL_SEGMENT`/`GATE`/`CORNER_TOWER` all at y=-60, see
+`logs/shots/final-overhead.png`. Reproduce with `scripts/scenario.sh npcfaction`.
 
 ## 4. Structure creation is thin and gets stuck at tier 2
-**Status:** open (`c58f9409`: "1. only 3 possibilities 2. Not coherent with original
-village structures but understandable 3. Stuck in tier 2").
+**Status:** FIXED (2026-08-21). Procedural buildings, biome palettes, tier 3.
 
-Three issues in one: too few structure variants, generated buildings do not match
-vanilla village style, and settlement growth stops at tier 2.
-Code: same settlement package as #3, plus `world/NpcFactionAIManager.java`.
+Replaced the cobblestone-box placeholder with real procedural blueprints in
+`world/settlement/SettlementGenerators.java` drawn through a rotation-aware
+`StructureCanvas`: town hall, houses (gabled roofs, beds, chests, windows), farms
+(crops + irrigation), well, barracks (bunks + training yard), market (awning stalls),
+forge, stables, watch/corner towers (battlements, arrow slits, ladders) and a tier-3
+keep. `SettlementPalette` picks oak/spruce/acacia/sandstone/jungle/dark-oak/snowy from
+the biome so a village matches its surroundings. `SettlementData.getTier()` now runs
+0→3 with a real build queue that skips a type with no valid site instead of stalling.
+Buildings site on flat, natural, unbuilt ground, face the town hall, and get a dirt
+road to it. An NBT template under `structures/settlement/<type>` still overrides the
+generator if a pack ships one. Verified tier 3 (32 buildings + walls + keep), see
+`logs/shots/final-overhead.png`. Reproduce with `scripts/scenario.sh npcfaction`.
+
+Known rough edges (follow-ups, not blockers): building-to-building spacing can leave
+gaps; roads are simple L-paths; the vanilla-village bootstrap places approximate
+footprints from bell/bed/composter scans.
 
 ## 5. Rocketeer explosion / interaction
 **Status:** claimed fixed in `2bd49ed5` ("fixed interaction bug and rocketeer
