@@ -221,7 +221,6 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
 
         double distance = 0D;
         if(currentWaypoint != null) distance = this.distanceToSqr(currentWaypoint.getX(), currentWaypoint.getY(), currentWaypoint.getZ());
-        //if(this.getOwner() != null) this.getOwner().sendSystemMessage(Component.literal(this.getName().getString() + ": " + state));
         switch (state){
             case IDLE, PAUSED, STOPPED -> {
             }

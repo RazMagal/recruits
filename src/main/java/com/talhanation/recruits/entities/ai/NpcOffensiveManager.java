@@ -77,16 +77,20 @@ public class NpcOffensiveManager {
         level.addFreshEntity(commander);
         level.getScoreboard().addPlayerToTeam(commander.getStringUUID(), playerTeam);
 
-        // Set waypoints — push in reverse order since it's a Stack (LIFO)
-        // Second waypoint (center of enemy claim) pushed first
+        // Set waypoints on the GROUND SURFACE at the target (not a fixed y=64, which on
+        // most terrain is high in the air and makes the commander's pathfinding fail — so
+        // the army would never march). Push center first, then the nearest edge.
         ChunkPos claimCenter = targetClaim.getCenter();
-        BlockPos centerPos = claimCenter.getMiddleBlockPosition(64);
+        BlockPos centerPos = level.getHeightmapPos(
+                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                new BlockPos(claimCenter.getMiddleBlockX(), 0, claimCenter.getMiddleBlockZ()));
         commander.WAYPOINTS.push(centerPos);
 
-        // First waypoint (nearest edge of enemy claim) pushed second so it's popped first
         ChunkPos nearestChunk = findNearestChunk(targetClaim, center);
         if (nearestChunk != null) {
-            BlockPos edgePos = nearestChunk.getMiddleBlockPosition(64);
+            BlockPos edgePos = level.getHeightmapPos(
+                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                    new BlockPos(nearestChunk.getMiddleBlockX(), 0, nearestChunk.getMiddleBlockZ()));
             commander.WAYPOINTS.push(edgePos);
         }
 

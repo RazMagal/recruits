@@ -1052,9 +1052,9 @@ public class RecruitsServerConfig {
         NpcOffensiveEvaluationInterval = BUILDER.comment("""
                         Minutes between NPC faction offensive evaluations.
                         \t(takes effect after restart)
-                        \tdefault: 20""")
+                        \tdefault: 2""")
                 .worldRestart()
-                .defineInRange("NpcOffensiveEvaluationInterval", 20, 1, 120);
+                .defineInRange("NpcOffensiveEvaluationInterval", 2, 1, 120);
 
         NpcMinGarrisonForAttack = BUILDER.comment("""
                         Minimum garrison size before an NPC faction considers launching an attack.

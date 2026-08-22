@@ -1,5 +1,6 @@
 package com.talhanation.recruits.world;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -54,6 +55,19 @@ public class RecruitsTeamSaveData extends SavedData {
             recruitsFaction.setTeamColor(nbt.getInt("TeamColor"));
             recruitsFaction.setMaxNPCsPerPlayer(nbt.getInt("maxNpcsPerPlayer"));
 
+            // NPC-faction state (settlement AI, wars). Without these an NPC faction
+            // silently reverts to a plain team on reload and the AI stops managing it.
+            recruitsFaction.setNpcFaction(nbt.getBoolean("isNpcFaction"));
+            if (nbt.contains("villageCenter")) recruitsFaction.setVillageCenter(BlockPos.of(nbt.getLong("villageCenter")));
+            recruitsFaction.setCreatedAtTick(nbt.getLong("createdAtTick"));
+            recruitsFaction.setLeaderDeadTick(nbt.getLong("leaderDeadTick"));
+            recruitsFaction.setLastExpansionTick(nbt.getLong("lastExpansionTick"));
+            recruitsFaction.setLastDiplomacyTick(nbt.getLong("lastDiplomacyTick"));
+            recruitsFaction.setLastRecruitTick(nbt.getLong("lastRecruitTick"));
+            recruitsFaction.setLastOffensiveTick(nbt.getLong("lastOffensiveTick"));
+            recruitsFaction.setMilitaryStrength(nbt.getInt("militaryStrength"));
+            if (nbt.contains("settlementData")) recruitsFaction.setSettlementData(SettlementData.fromNBT(nbt.getCompound("settlementData")));
+
             loadedTeams.put(recruitsFaction.getStringID(), recruitsFaction);
         }
         return loadedTeams;
@@ -88,6 +102,18 @@ public class RecruitsTeamSaveData extends SavedData {
             nbt.putByte("Color", team.getUnitColor());
             nbt.putInt("TeamColor", team.getTeamColor());
             nbt.putInt("maxNpcsPerPlayer", team.getMaxNPCsPerPlayer());
+
+            // NPC-faction state (settlement AI, wars) — see loadTeams above.
+            nbt.putBoolean("isNpcFaction", team.isNpcFaction());
+            if (team.getVillageCenter() != null) nbt.putLong("villageCenter", team.getVillageCenter().asLong());
+            nbt.putLong("createdAtTick", team.getCreatedAtTick());
+            nbt.putLong("leaderDeadTick", team.getLeaderDeadTick());
+            nbt.putLong("lastExpansionTick", team.getLastExpansionTick());
+            nbt.putLong("lastDiplomacyTick", team.getLastDiplomacyTick());
+            nbt.putLong("lastRecruitTick", team.getLastRecruitTick());
+            nbt.putLong("lastOffensiveTick", team.getLastOffensiveTick());
+            nbt.putInt("militaryStrength", team.getMilitaryStrength());
+            nbt.put("settlementData", team.getSettlementData().toNBT());
 
             listTag.add(nbt);
         }

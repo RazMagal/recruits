@@ -170,22 +170,29 @@ def keycode(d, name):
 
 def tap(d, name, hold=0.05):
     code, shift = keycode(d, name)
+    shift_code = d.keysym_to_keycode(XK.XK_Shift_L)
     if shift:
-        xtest.fake_input(d, X.KeyPress, d.keysym_to_keycode(XK.XK_Shift_L))
+        # Hold Shift and let it register BEFORE the key, or the char callback can fire
+        # unshifted (e.g. ":" comes out ";" or drops entirely).
+        xtest.fake_input(d, X.KeyPress, shift_code)
+        d.sync()
+        time.sleep(0.02)
     xtest.fake_input(d, X.KeyPress, code)
     d.sync()
     time.sleep(hold)
     xtest.fake_input(d, X.KeyRelease, code)
-    if shift:
-        xtest.fake_input(d, X.KeyRelease, d.keysym_to_keycode(XK.XK_Shift_L))
     d.sync()
+    if shift:
+        time.sleep(0.01)
+        xtest.fake_input(d, X.KeyRelease, shift_code)
+        d.sync()
     time.sleep(0.05)
 
 
 def type_text(d, text):
     for ch in text:
-        tap(d, "space" if ch == " " else ch, hold=0.02)
-        time.sleep(0.01)
+        tap(d, "space" if ch == " " else ch, hold=0.03)
+        time.sleep(0.02)
 
 
 def pointer(d, fx, fy):
