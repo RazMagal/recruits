@@ -24,3 +24,7 @@ run
 # Files from Forge MDK
 forge*changelog.txt
 .idea/gradle.xml
+
+# dev harness
+logs
+.dev
