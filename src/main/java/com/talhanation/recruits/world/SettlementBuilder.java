@@ -47,6 +47,15 @@ public class SettlementBuilder {
         if (center == null) return false;
 
         SettlementPalette palette = paletteFor(level, data, center);
+
+        // Once the town has a core worth defending, make the claim a solid padded
+        // rectangle around its buildings so the wall follows ONE clean perimeter
+        // instead of tracing a ragged, holey chunk-blob (which scatters wall and gate
+        // pieces through the middle of town).
+        if (data.getTier() >= 1 && data.getBuildingCount() >= 4) {
+            ensureSolidClaim(claim, data);
+        }
+
         Set<ChunkPos> claimed = new HashSet<>(claim.getClaimedChunks());
 
         // bookkeeping first: the claim may have grown since the last wall was laid
@@ -81,6 +90,10 @@ public class SettlementBuilder {
             }
             if (added > 0) recalculateClaimCenter(claim);
             refreshWallStats(data, new HashSet<>(claim.getClaimedChunks()), center);
+
+            // Guarantee every gate is passable: the shifting claim can let a later wall
+            // pass overbuild a gateway, so re-clear all gate openings after each build.
+            carveGateOpenings(level, data);
 
             ClaimEvents.recruitsClaimManager.addOrUpdateClaim(level, claim);
             ClaimEvents.recruitsClaimManager.save(level);
@@ -572,6 +585,79 @@ public class SettlementBuilder {
     }
 
     // ---- claim & vanilla bootstrap -------------------------------------------------
+
+    /**
+     * Claim every free chunk in the bounding box of the town's buildings (padded by one
+     * chunk), so the claim is a solid rectangle and its outline is a single clean
+     * perimeter. Bounded by the max-claim config and never overrides another faction's
+     * chunks. This is what turns "walls scattered through the middle" into "a wall that
+     * encircles the town".
+     */
+    /**
+     * Re-open the 4-wide × 3-tall archway of every gate (its opening can be overbuilt by a
+     * later wall pass as the claim outline shifts). Idempotent and cheap.
+     */
+    private static void carveGateOpenings(ServerLevel level, SettlementData data) {
+        for (SettlementStructure s : data.getStructures()) {
+            if (s.getType() != SettlementStructureType.GATE) continue;
+            StructureCanvas gate = new StructureCanvas(s.getOrigin(), 16, 10, 1, s.getRotation());
+            for (int x = 6; x <= 9; x++) {
+                // floor of the gateway = a path block, walkable
+                BlockPos floor = gate.toWorld(x, 0, 0);
+                if (!level.getBlockState(floor).isSolid()) {
+                    level.setBlock(floor, paletteFloor(data).path, Block.UPDATE_CLIENTS);
+                }
+                for (int y = 1; y <= 3; y++) {
+                    BlockPos wp = gate.toWorld(x, y, 0);
+                    if (!level.getBlockState(wp).isAir()) {
+                        level.setBlock(wp, Blocks.AIR.defaultBlockState(), Block.UPDATE_CLIENTS);
+                    }
+                }
+            }
+        }
+    }
+
+    private static SettlementPalette paletteFloor(SettlementData data) {
+        return SettlementPalette.byName(data.getPalette());
+    }
+
+    private static void ensureSolidClaim(RecruitsClaim claim, SettlementData data) {
+        int minCx = Integer.MAX_VALUE, maxCx = Integer.MIN_VALUE, minCz = Integer.MAX_VALUE, maxCz = Integer.MIN_VALUE;
+        boolean any = false;
+        for (SettlementStructure s : data.getStructures()) {
+            if (!s.getType().countsTowardStructureCap()) continue; // buildings only, not wall pieces
+            for (ChunkPos cp : s.getOccupiedChunks()) {
+                minCx = Math.min(minCx, cp.x); maxCx = Math.max(maxCx, cp.x);
+                minCz = Math.min(minCz, cp.z); maxCz = Math.max(maxCz, cp.z);
+                any = true;
+            }
+        }
+        if (!any) return;
+        // pad by one chunk so the wall sits just outside the outermost buildings
+        minCx--; maxCx++; minCz--; maxCz++;
+
+        int maxClaim = RecruitsServerConfig.NpcFactionMaxClaimSize.get();
+        int budget = maxClaim - claim.getClaimedChunks().size();
+        if (budget <= 0) return;
+
+        // fill from the centre outward so a too-small budget still yields a compact block
+        int cx0 = (minCx + maxCx) / 2, cz0 = (minCz + maxCz) / 2;
+        List<ChunkPos> box = new ArrayList<>();
+        for (int cx = minCx; cx <= maxCx; cx++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                ChunkPos cp = new ChunkPos(cx, cz);
+                if (claim.containsChunk(cp)) continue;
+                if (ClaimEvents.recruitsClaimManager.getClaim(cp) != null) continue; // foreign land
+                box.add(cp);
+            }
+        }
+        box.sort(Comparator.comparingInt(cp -> Math.abs(cp.x - cx0) + Math.abs(cp.z - cz0)));
+        for (ChunkPos cp : box) {
+            if (budget-- <= 0) break;
+            claim.addChunk(cp);
+        }
+        recalculateClaimCenter(claim);
+    }
 
     private static void recalculateClaimCenter(RecruitsClaim claim) {
         List<ChunkPos> chunks = claim.getClaimedChunks();

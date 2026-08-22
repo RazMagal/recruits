@@ -29,16 +29,31 @@ hand transforms) render correctly via the renderer's `ItemInHandLayer`. Confirme
 visually: rocketeer holds the red Rocket, saboteur holds TNT. The showcase parade in
 the `recruits-dev` save displays all of them.
 
-## 3. Settlement walls built in random places
-**Status:** FIXED (2026-08-21). Walls now follow the claim outline consecutively.
+**Also (2026-08-21):** the Mortar Round and Rocket items were plain `Item`s with no
+`use()`, so a *player* holding one could not throw it (only rocks/backtabs could).
+Added a player throw to both: right-click lobs a `MortarProjectileEntity` (arcing,
+radius-3 blast) or fires a `RocketProjectileEntity` (straight, radius-1.5), each on a
+short cooldown. Verified: threw mortars at a stone wall and blasted a hole in it. The
+showcase chest stocks rocks + mortar rounds + rockets to try.
 
-`world/settlement/WallPlanner.java` derives the claim's boundary edges, walks them
-into an ordered ring, and the builder lays each segment adjacent to the last so the
-wall grows as a continuous curtain. Gates are sited where roads leave town, corner
-towers at the convex corners. Segment base height is taken from the open ground only,
-so a boundary building no longer levers a segment up onto its roof. Verified: a
-full ring of `WALL_SEGMENT`/`GATE`/`CORNER_TOWER` all at y=-60, see
-`logs/shots/final-overhead.png`. Reproduce with `scripts/scenario.sh npcfaction`.
+## 3. Settlement walls built in random places / don't encircle
+**Status:** FIXED (2026-08-21, revised). Walls now encircle the town with working gates.
+
+Root cause of "walls don't encircle": the claim grew chunk-by-chunk into a ragged,
+holey blob, so its outline included interior edges and walls/gates scattered through
+the middle. Fixes:
+- `ensureSolidClaim` (SettlementBuilder) fills the claim to a padded rectangle around
+  the town's buildings once it has a core, so the outline is ONE clean perimeter →
+  a wall that actually encircles, with exactly 4 gates (N/S/E/W) and corner towers.
+- Segment base height uses only the open ground columns, so walls sit level (all at
+  one Y, no segment levered up onto a building).
+- `carveGateOpenings` re-clears every gate's 4×3 archway after each build, so a later
+  wall pass can never fill a gateway — gates stay passable.
+Verified on a fresh town: 4 gates, 22 wall segments all at y=-60, and the north gate
+opening probed as pure air (you can walk through it into the town). See
+`logs/shots/gate-passable.png`. The walls/gates are built by the settlement AI (the
+same `SettlementBuilder` the per-minute AI tick calls); trigger a step manually with
+`/recruits admin settlementManager build <faction>`.
 
 ## 4. Structure creation is thin and gets stuck at tier 2
 **Status:** FIXED (2026-08-21). Procedural buildings, biome palettes, tier 3.
