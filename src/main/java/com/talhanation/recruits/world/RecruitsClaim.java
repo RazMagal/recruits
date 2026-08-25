@@ -344,6 +344,12 @@ public class RecruitsClaim {
         this.isUnderSiege = newState;
     }
     private void startSiege(RecruitsFaction owner, ServerLevel level) {
+        // A siege always begins with the claim at full strength. getMaxHealth() grows as the
+        // settlement builds walls and towers, but the stored health was only ever written when
+        // the claim was created, so a developed town went into its first siege on the health of
+        // an empty one (e.g. 60 of 320) and its defensive bonuses counted for nothing.
+        this.resetHealth();
+
         notifyDefendersSiegeStart(owner, level);
         notifyAttackersSiegeStart(level);
 

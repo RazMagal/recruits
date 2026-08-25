@@ -114,6 +114,10 @@ public class ClaimEvents {
 
     @SubscribeEvent
     public void onServerTick(TickEvent.ServerTickEvent event){
+        // ServerTickEvent fires twice per tick (START and END). Counting both made the siege
+        // damage tick and the siege detection scan run at twice their configured rate, so a
+        // claim was conquered in half of SiegeClaimsConquerTime.
+        if(event.phase != TickEvent.Phase.END) return;
         if(event.getServer().overworld().isClientSide()) return;
 
         siegeCounter++;
@@ -150,6 +154,8 @@ public class ClaimEvents {
             int defenderSize = defenders.size();
 
             if(attackerSize < RecruitsServerConfig.SiegeClaimsRecruitsAmount.get()){
+                Main.LOGGER.info("Siege on '{}' ABORTED — attackers dropped to {} (< {}).",
+                        claim.getName(), attackerSize, RecruitsServerConfig.SiegeClaimsRecruitsAmount.get());
                 // Siege aborts: notify the parties that were besieging BEFORE clearing them.
                 // (setUnderSiege(false) -> notifyAttackersSiegeFailed reads the still-populated list.)
                 claim.setUnderSiege(false, level);
@@ -166,6 +172,10 @@ public class ClaimEvents {
             // Siege continues: rebuild parties from who is currently present (clears stale entries
             // and orders attackers by present unit count, so get(0) is the dominant attacker).
             updateParties(claim, attackers, defenders);
+
+            Main.LOGGER.info("Siege on '{}' ({}): {} attackers vs {} defenders, health {}/{}",
+                    claim.getName(), claim.getOwnerFactionStringID(), attackerSize, defenderSize,
+                    claim.getHealth(), claim.getMaxHealth());
 
             // Siege-Speed prozentual berechnen basierend auf Ratio
             float speedPercent = calculateSiegeSpeedPercent(attackerSize, defenderSize);
@@ -184,6 +194,8 @@ public class ClaimEvents {
             if(claim.getHealth() <= 0){
                 claim.setSiegeSpeedPercent(0f);
                 claim.setSiegeSuccess(level);
+                Main.LOGGER.info("Siege on '{}' SUCCEEDED — claim conquered by '{}'.",
+                        claim.getName(), claim.getOwnerFactionStringID());
                 recruitsClaimManager.removeActiveSiege(claim);
                 recruitsClaimManager.broadcastClaimUpdateToAll(level, claim);
                 siegeOverVillagers(level, claim);
@@ -262,6 +274,8 @@ public class ClaimEvents {
 
                 claim.setUnderSiege(true, level);
                 recruitsClaimManager.addActiveSiege(claim);
+                Main.LOGGER.info("Siege STARTED on '{}' ({}) by {} attackers.",
+                        claim.getName(), claim.getOwnerFactionStringID(), attackerSize);
                 recruitsClaimManager.broadcastClaimUpdateToAll(level, claim);
                 sendVillagersHome(level, claim);
             }

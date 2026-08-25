@@ -56,9 +56,12 @@ public class NpcOffensiveManager {
         // Sort by distance to village center — keep closest ones home as defense
         garrison.sort(Comparator.comparingDouble(e -> e.blockPosition().distSqr(center)));
 
-        // Spawn commander at village center
-        BlockPos spawnPos = level.getHeightmapPos(
-                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, center);
+        // Muster the commander where its troops are standing, NOT on the heightmap surface of the
+        // village centre: once a faction is developed enough to attack, the town hall sits on that
+        // centre, so the surface there is its ROOF. A commander spawned up there can never path
+        // down and the whole army stays home. garrison.get(reserve) is the first unit of the attack
+        // force (available > 0 guarantees it exists) and is by definition on walkable ground.
+        BlockPos spawnPos = garrison.get(reserve).blockPosition();
 
         CommanderEntity commander = ModEntityTypes.PATROL_LEADER.get().create(level);
         if (commander == null) return false;

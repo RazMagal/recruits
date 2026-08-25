@@ -124,17 +124,76 @@ marshals and marches toward the enemy claim.
 "launching an attack with N recruits"); the commander marches (distance to a
 ground-level waypoint steadily decreasing).
 
-**STILL OPEN (follow-ups):**
-- The marching army stalls once it passes the player's simulation distance
-  (~128 blocks). Leaders are chunk-loaders, but that didn't keep it ticking in the
-  test. Long-range attacks (up to the 300-block `NpcMaxAttackRange`) may not
-  complete unattended; adjacent-faction attacks are the realistic case to verify.
-- The siege trigger (>=`SiegeClaimsRecruitsAmount` enemy attackers standing in a
-  claim -> siege, health drain, conquer) did not fire even with 41 attacker recruits
-  teleported into the defender's town. Needs its own investigation — likely the
-  units were just outside the actual claimed chunks, or a classify/detection gap in
-  `ClaimEvents.tickDetection`. Detection runs every 300 ticks (15 s).
+**FIXED / VERIFIED — siege trigger, siege and conquest (2026-08-22).** The whole
+chain now runs unattended: two NPC factions form -> war -> the attacker marshals and
+marches -> siege starts -> health drains -> the claim changes hands. Verified twice
+end to end in the dev client (see `logs/shots/siege-hud.png`, `siege-conquered.png`,
+`siege-conquest-fixed.png`).
 
-Repro: two NPC factions ~250 blocks apart; give the attacker 15+ garrison on its
-team; `/recruits admin diplomacyManager setRelations <A> <B> ENEMY`; stay near the
-attacker and watch the AI marshal an army within `NpcOffensiveEvaluationInterval`.
+`ClaimEvents.tickDetection` itself was never broken — the failure last time was that
+the "defender" claim had *already been conquered* by the attacker faction (a siege had
+succeeded unnoticed), so the 41 attackers standing in it matched the claim's own owner
+and `classifyEntities` filed them as **defenders**. What was really broken were the
+four defects around it:
+
+- **A noble could silently fail to found its faction** (`VillagerNobleEntity`
+  `tryCreateNpcFaction`). The scoreboard 16-char truncation ran *after* the uniqueness
+  suffix was appended, so `plains_settlement_314` became `plains_settlemen` — a name
+  already in use — and `FactionEvents.createNpcFaction` refused it without a word. Two
+  villages in the same biome could not both become factions (observed: the second noble
+  was stuck for minutes). Now the base name is truncated first, the counter is appended
+  after, the scoreboard is checked too, and a failure is logged.
+- **The siege ran at double speed.** `ClaimEvents.onServerTick` did not filter
+  `TickEvent.Phase`, and ServerTickEvent fires twice per tick — so the siege damage tick
+  was every 2.5 s instead of 5 s and detection every 7.5 s instead of 15 s, halving
+  `SiegeClaimsConquerTime`. (`FactionEvents.onServerTick` had the filter; this one
+  didn't.) Verified: ticks are now exactly 5 s apart.
+- **Sieges started on stale health.** `health` was only ever written when the claim was
+  created, while `getMaxHealth()` grows with the settlement's walls/towers — a developed
+  town went into its first siege at `60/320`, so its defensive bonuses were worth
+  nothing. `startSiege` now resets to full; verified `health 280/280` and `500/500` at
+  siege start.
+- **Attackers/defenders were double counted.** `ClaimUtil.getLivingEntitiesInClaim`
+  queried every claimed chunk's AABB separately and concatenated, so anyone standing on
+  a chunk border was returned twice — inflating the `SiegeClaimsRecruitsAmount`
+  threshold check and the siege-speed ratio. Now one query over the claim's bounding box
+  plus a chunk-membership filter.
+
+**ALSO FIXED — the army stalled at home.** `NpcOffensiveManager.marshalAttackForce`
+spawned the commander at `getHeightmapPos(WORLD_SURFACE, villageCenter)`, and by the
+time a faction is strong enough to attack, the town hall stands on that centre — so the
+commander spawned on its **roof** (observed at y=-55 over -60 ground, never on grass),
+could not path down, and the army (which protects the commander) never left. It now
+musters at the position of the first attack-force recruit, i.e. on walkable ground.
+Verified: attack marshalled at 00:20:29, siege started at 00:21:43 — 145 blocks marched
+with no teleport help.
+
+**STILL OPEN (follow-ups):**
+- Long-range marches beyond the player's simulation distance (~128 blocks) are still
+  unproven. `AbstractChunkLoaderEntity.setForceChunk` now forces chunks with
+  `ticking=true` (they were loaded but not ticking), but that was not exercised at range
+  in this test — both towns were inside one simulation radius. Adjacent-faction attacks
+  are the realistic case; up to the 300-block `NpcMaxAttackRange` still needs a run.
+- The attack commander leads from the front and gets killed quickly; when it dies the
+  army loses its protect target and the siege collapses (observed: attackers 15 -> 3 in
+  one tick, siege ABORTED). A siege that has begun probably should not depend on the
+  commander staying alive.
+
+Repro (proven, 2026-08-22): the dev world already holds many leftover NPC factions, so
+first raise `MaxNpcFactions` in `run/saves/recruits-dev/serverconfig/recruits-server.toml`
+(server config — edit it while **no** client runs, the world rewrites it on shutdown).
+Then, in a clean area, with the player standing midway between the two towns so both keep
+ticking:
+1. `summon recruits:villager_noble <x> -60 0` + 8 `minecraft:villager` around it, and the
+   same 150 blocks away — via a datapack function, e.g.
+   `run/saves/recruits-dev/datapacks/showcase/data/showcase/functions/siegetest5.mcfunction`.
+2. Wait for the 60 s AI tick; read both team ids from
+   `Noble '…' created NPC faction '…' [team=…]`.
+3. `siegetest6.mcfunction`: summon 26 `recruits:recruit` at the attacker centre,
+   `team join <attacker> @e[type=recruits:recruit,…]`, then
+   `recruits admin diplomacyManager setRelations <attacker> <defender> ENEMY`.
+4. Within `NpcOffensiveEvaluationInterval` (2 min) the log prints "is launching an attack
+   … with N recruits!", then "Siege STARTED on …", then the health countdown, then
+   "SUCCEEDED — claim conquered by …". `/recruits admin claimManager getClaimAtPosition`
+   (note: `claimManager` is a sibling of `diplomacyManager`, not nested under it) confirms
+   which claim you are standing in; `… claimManager setHealth <n>` shortens a long drain.

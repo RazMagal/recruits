@@ -420,17 +420,12 @@ public class VillagerNobleEntity extends AbstractRecruitEntity implements ICanTr
         String[] suffixes = {"Settlement", "Hold", "Village", "Hamlet", "Domain", "Township"};
         String suffix = suffixes[this.random.nextInt(suffixes.length)];
         String displayName = biomeName + " " + suffix;
-        String teamName = displayName.replaceAll("[^a-zA-Z0-9]", "_").toLowerCase();
 
-        // Ensure uniqueness by appending position hash if name in use
-        if (FactionEvents.recruitsFactionManager.isNameInUse(teamName)) {
-            teamName = teamName + "_" + Math.abs(this.blockPosition().hashCode() % 1000);
-        }
-        if (FactionEvents.recruitsFactionManager.isNameInUse(teamName)) return;
-
-        // Truncate to 16 chars max for scoreboard compatibility
-        if (teamName.length() > 16) {
-            teamName = teamName.substring(0, 16);
+        String teamName = findFreeTeamName(level, displayName);
+        if (teamName == null) {
+            Main.LOGGER.warn("Noble at {} cannot create an NPC faction: no free team id for '{}'.",
+                    this.blockPosition(), displayName);
+            return;
         }
 
         // Pick unused color
@@ -450,6 +445,37 @@ public class VillagerNobleEntity extends AbstractRecruitEntity implements ICanTr
 
             Main.LOGGER.info("Noble '{}' created NPC faction '{}' [team={}] with {} villagers.", this.getName().getString(), displayName, teamName, nearbyVillagers.size());
         }
+    }
+
+    /** Scoreboard team names are capped at this many characters. */
+    private static final int MAX_TEAM_NAME_LENGTH = 16;
+
+    /**
+     * A free scoreboard-safe team id for the given display name, or null if none is available.
+     *
+     * <p>The base name is truncated to the scoreboard limit BEFORE the uniqueness counter is
+     * appended. Truncating afterwards cut the counter off again, so a second village in the same
+     * biome produced a name that was already taken (e.g. "plains_settlement_314" -> "plains_settlemen")
+     * and {@link com.talhanation.recruits.FactionEvents#createNpcFaction} silently refused it — the
+     * noble then never founded its faction.
+     */
+    @Nullable
+    private String findFreeTeamName(ServerLevel level, String displayName) {
+        String base = displayName.replaceAll("[^a-zA-Z0-9]", "_").toLowerCase();
+        if (base.length() > MAX_TEAM_NAME_LENGTH) base = base.substring(0, MAX_TEAM_NAME_LENGTH);
+        if (isTeamNameFree(level, base)) return base;
+
+        for (int i = 1; i < 1000; i++) {
+            String counter = "_" + i;
+            String candidate = base.substring(0, Math.min(base.length(), MAX_TEAM_NAME_LENGTH - counter.length())) + counter;
+            if (isTeamNameFree(level, candidate)) return candidate;
+        }
+        return null;
+    }
+
+    private boolean isTeamNameFree(ServerLevel level, String teamName) {
+        return !FactionEvents.recruitsFactionManager.isNameInUse(teamName)
+                && level.getScoreboard().getPlayerTeam(teamName) == null;
     }
 
     private ChatFormatting pickUnusedColor() {
