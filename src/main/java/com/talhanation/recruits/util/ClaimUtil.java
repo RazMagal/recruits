@@ -45,14 +45,33 @@ public class ClaimUtil {
         if (detectionBonus > 0) box = box.inflate(detectionBonus, 0, detectionBonus);
 
         List<LivingEntity> found = level.getEntitiesOfClass(LivingEntity.class, box, filter);
-        // Inside the detection radius everything in the box counts; otherwise only entities that
-        // are really standing on a claimed chunk (the rectangle can cover unclaimed holes).
+        // Inside the detection radius everything in the box counts (a watchtower SEES further than
+        // the border); otherwise only entities that are really standing on a claimed chunk (the
+        // rectangle can cover unclaimed holes). Callers whose rule is the claim border itself must
+        // narrow a widened result with filterInClaim().
         if (detectionBonus > 0) return found;
+
+        return filterInClaim(claim, found);
+    }
+
+    /**
+     * Narrows an already queried entity list down to the entities that really stand on a chunk of
+     * the claim.
+     *
+     * <p>Needed for the widened (detection bonus) query: that bonus is a SIGHT radius, so it must
+     * never decide anything that is defined by the claim border. The siege START threshold is
+     * exactly such a thing — {@code tickActiveSieges} counts strictly in-claim, so while the start
+     * check counted the widened list an army parked outside a towered town tripped the threshold
+     * and the next active-siege tick aborted the siege again (start/abort loop).
+     */
+    public static List<LivingEntity> filterInClaim(RecruitsClaim claim, List<LivingEntity> entities) {
+        List<ChunkPos> claimedChunks = claim.getClaimedChunks();
+        if (claimedChunks == null || claimedChunks.isEmpty()) return new ArrayList<>();
 
         Set<ChunkPos> claimed = new HashSet<>(claimedChunks);
         List<LivingEntity> list = new ArrayList<>();
-        for (LivingEntity entity : found) {
-            if (claimed.contains(new ChunkPos(entity.blockPosition()))) list.add(entity);
+        for (LivingEntity entity : entities) {
+            if (entity != null && claimed.contains(new ChunkPos(entity.blockPosition()))) list.add(entity);
         }
         return list;
     }

@@ -243,7 +243,14 @@ public class ClaimEvents {
 
             }
 
-            classifyEntities(entities, claim, attackers, defenders);
+            // The villager take-over and the trespasser warning above deliberately work on the
+            // full detection range (that is what the watchtowers buy you). The siege START
+            // threshold must NOT: it has to count exactly what tickActiveSieges() counts, i.e.
+            // entities standing IN the claim. Counting the widened list here let an army parked
+            // outside a towered town start a siege that the next active-siege tick aborted — a
+            // start/abort loop every DETECTION_TICK_INTERVAL.
+            List<LivingEntity> inClaim = detectionBonus > 0 ? ClaimUtil.filterInClaim(claim, entities) : entities;
+            classifyEntities(inClaim, claim, attackers, defenders);
 
             int attackerSize = attackers.size();
 

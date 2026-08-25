@@ -396,13 +396,73 @@ surviving home-reserve recruits (never in the army) still wander, and nobody is 
 a dead commander. Screenshot of the conquered town:
 `logs/shots/siege-conquered-after-commander-death.png`.
 
-### Not fixed here (found while testing): sieges start on merely *detected* enemies
-`ClaimEvents.tickDetection` counts attackers with `getLivingEntitiesInClaim(..., detectionBonus)`,
-and with a bonus > 0 that helper returns **everything in the inflated bounding box without the
-chunk-membership filter**. `tickActiveSieges` then counts with `detectionBonus = 0`, i.e. strictly
-inside the claim. So a force standing near a well-towered town (watchtowers raise the bonus)
-starts a siege it is not actually in, and the very next siege tick logs
-"ABORTED — attackers dropped to 0 (< 10)". Observed here repeating every ~15 s until the army
-actually walked in. Harmless-looking but it burns the claim's siege state and spams
-`sendVillagersHome`. Fix would be to gate the start on the strict in-claim count (keep the
-detection bonus for the *warning*/aggro path only).
+### FIXED / VERIFIED — sieges started on merely *detected* enemies (start/abort loop)
+**Symptom.** An enemy army standing well OUTSIDE a towered town started a siege on it; the
+next active-siege tick found nobody inside and logged "ABORTED — attackers dropped to 0
+(< 10)". Repeated every ~15 s (the detection tick) for as long as the army stayed parked,
+burning the claim's siege state and re-running `sendVillagersHome` each time.
+
+**Root cause (confirmed live 2026-08-22).** `ClaimEvents.tickDetection` counted prospective
+attackers with `ClaimUtil.getLivingEntitiesInClaim(level, claim, filter, detectionBonus)`.
+With `detectionBonus > 0` (watchtower +32, corner tower +48, keep +16 each, from the owner
+faction's `SettlementData`) that helper inflates the claim's bounding box by the bonus and
+returns the result **without the chunk-membership filter** — deliberately, so the towers see
+further than the border. `tickActiveSieges` counts with no bonus, i.e. strictly in-claim. So
+the start check and the continue check measured two different things: 18 attackers 123 blocks
+outside a town with a +336 bonus passed `>= SiegeClaimsRecruitsAmount`, and 5 s later the
+siege tick saw 0 of them inside.
+
+**Fix** (`ClaimEvents.tickDetection`, `util/ClaimUtil`): new `ClaimUtil.filterInClaim(claim,
+entities)` narrows an already-queried list to entities standing on a claimed chunk (the
+non-bonus path of `getLivingEntitiesInClaim` now uses it too). `tickDetection` still walks the
+**widened** list for `takeOverVillager` and the unaffiliated-trespasser warning — that is what
+the watchtowers buy you — but classifies the **in-claim** list for the siege threshold, the
+owner-offline message and `updateParties`. One extra world query is not needed; the widened
+result is reused.
+
+**Live evidence (2026-08-22, x = 20000).** Defender `plains_townshi_3`, `buildAll`: 4
+watchtowers + 4 corner towers + 1 keep = **+336 detection**, claim x 19952..20047 / z -48..63.
+Attacker `plains_townshi_4` at x = 20800, 18 team recruits, `setRelations … ENEMY`. Army parked
+at 20170/-60/8 — `CLAIM_AT_PLAYER=0` (outside the claim), 123 blocks from the border, inside the
+detection box — with the player next to it so it stays loaded.
+
+```
+fixed build,   04:34-04:39 (4m30s parked outside):  Siege STARTED = 0   ABORTED = 0
+pre-fix build, 04:42-04:44 (2m30s, same save/army): Siege STARTED = 20  ABORTED = 20
+  04:44:33 Siege STARTED on 'Plains Township' (plains_townshi_3) by 18 attackers.
+  04:44:38 Siege on 'Plains Township' ABORTED — attackers dropped to 0 (< 10).
+```
+
+(The counterfactual run was the same build with only `classifyEntities(inClaim, …)` put back to
+`classifyEntities(entities, …)`.) Then, still on the fixed build, the army was teleported INTO
+the claim and reinforced — a normal siege ran and conquered:
+
+```
+04:50:21  Siege STARTED on 'Plains Township' (plains_townshi_3) by 43 attackers.
+04:50:26  … 41 attackers vs 14 defenders, health 2230/2230
+04:52:24  Siege on 'Plains Township' SUCCEEDED — claim conquered by 'plains_townshi_4'.
+```
+
+(`… claimManager setHealth 3` was used to skip the ~60 min drain of a 2230-health tier-3 town;
+one ABORT in between was genuine — the attackers were being killed below the threshold, so 20
+reinforcements were summoned.) Screenshot: `logs/shots/siege-conquered.png`.
+
+**Regression check that the towers still see further:** with the conquering faction given a
+`buildAll` (+288 detection), a villager summoned at 20120 — 73 blocks OUTSIDE the claim it now
+owns — was still taken over into the owner team within one detection tick
+(`OUTSIDER_IN_OWNER_TEAM=1`, `CLAIM_AT_PLAYER=0`). Before that faction had any towers the same
+probe read 0, which is also correct (bonus 0 -> strictly in-claim).
+
+Repro functions in the showcase datapack: `sdef` / `sbuild` / `satk` / `swar` / `spark`
+(park outside) / `sarmy` / `sclaim` (census + claim probe) / `sassault` / `sfinish2` / `sview`.
+
+### Dev-save cosmetics — old void pits filled in (2026-08-22)
+The holes the pre-9e73364f builder left in `run/saves/recruits-dev` (bedrock missing at
+y = -64, all-air columns under the older test towns) were repaired in place with
+`forceload add` + layered `fill … replace minecraft:air` (bedrock -64, dirt -63/-62, grass
+-61) over 11 boxes covering the x ~ 9920-16300 towns, including the two sites the log had
+flagged ([15936, -72, -32] and the [16250, -73, 0] town hall). A second pass storing every
+`fill` count summed to `REMAINING_AIR_IN_REPAIR_BOXES=0`, and 10 of 12 spot probes read
+`bedrock@-64 = 1` (the other two columns are solid building material, not holes).
+Functions: `pitfixa` / `pitfixb` / `pitfixc` (repair), `pitcheck` (probes), `pitrecount`
+(residual-air count). Screenshots: `logs/shots/town16000.png`, `logs/shots/town16250.png`.
