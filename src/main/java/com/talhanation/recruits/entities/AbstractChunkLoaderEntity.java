@@ -91,7 +91,9 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
     ////////////////////////////////////SET////////////////////////////////////
 
     private void setForceChunk(RecruitsChunk chunk, boolean add) {
-        ForgeChunkManager.forceChunk((ServerLevel) this.getCommandSenderWorld(), Main.MOD_ID, this, chunk.x, chunk.z, add, false);
+        // ticking=true: without it the forced chunks stay loaded but entities inside do
+        // NOT tick, so an army marching beyond player simulation distance froze mid-march.
+        ForgeChunkManager.forceChunk((ServerLevel) this.getCommandSenderWorld(), Main.MOD_ID, this, chunk.x, chunk.z, add, true);
     }
 
     public void die(DamageSource dmg) {
