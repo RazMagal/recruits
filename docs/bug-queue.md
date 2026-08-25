@@ -101,3 +101,40 @@ not by grepping the log. Summoning a bare `rocket_projectile` does NOT work as a
   Confirmed: a full headless client boot + world load + ~20 mod packets produced
   **zero** occurrences in `logs/client.log` (2026-08-19). Keep new messages on that
   helper — see the `recruits-networking` skill.
+
+---
+
+## 6. NPC-faction raids / wars (end-to-end test, 2026-08-21)
+The whole war system (NpcOffensiveManager, NpcFactionAIManager.evaluateOffensive,
+ClaimEvents siege tick) was tested end-to-end for the first time. Findings:
+
+**FIXED — NPC-faction state not persisted (critical).** `RecruitsFaction.toNBT/
+fromNBT` save the NPC fields but were never called; the real save path
+`RecruitsTeamSaveData` dropped `isNpcFaction`, `villageCenter`, `settlementData`
+and the AI timers. After any reload every NPC faction became a plain team and the
+AI stopped (tick saw "0 npc factions"): no building, recruiting, diplomacy or wars.
+Fixed by serializing those fields in `RecruitsTeamSaveData`.
+
+**FIXED — offensive waypoints at y=64.** `marshalAttackForce` used
+`ChunkPos.getMiddleBlockPosition(64)`, so the attack commander tried to path into
+the air and never marched. Now uses the heightmap surface. The commander now
+marshals and marches toward the enemy claim.
+
+**Confirmed working:** offensive fires (enemy detection + garrison check + marshal,
+"launching an attack with N recruits"); the commander marches (distance to a
+ground-level waypoint steadily decreasing).
+
+**STILL OPEN (follow-ups):**
+- The marching army stalls once it passes the player's simulation distance
+  (~128 blocks). Leaders are chunk-loaders, but that didn't keep it ticking in the
+  test. Long-range attacks (up to the 300-block `NpcMaxAttackRange`) may not
+  complete unattended; adjacent-faction attacks are the realistic case to verify.
+- The siege trigger (>=`SiegeClaimsRecruitsAmount` enemy attackers standing in a
+  claim -> siege, health drain, conquer) did not fire even with 41 attacker recruits
+  teleported into the defender's town. Needs its own investigation — likely the
+  units were just outside the actual claimed chunks, or a classify/detection gap in
+  `ClaimEvents.tickDetection`. Detection runs every 300 ticks (15 s).
+
+Repro: two NPC factions ~250 blocks apart; give the attacker 15+ garrison on its
+team; `/recruits admin diplomacyManager setRelations <A> <B> ENEMY`; stay near the
+attacker and watch the AI marshal an army within `NpcOffensiveEvaluationInterval`.
