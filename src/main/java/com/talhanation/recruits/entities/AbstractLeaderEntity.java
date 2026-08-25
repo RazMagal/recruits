@@ -928,10 +928,36 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
     public void die(DamageSource dmg) {
         super.die(dmg);
         if(army != null && !army.getAllRecruitUnits().isEmpty()){
-            RecruitCommanderUtil.setRecruitsWanderFreely(army.getAllRecruitUnits());
+            holdGroundAfterCommanderDeath(army.getAllRecruitUnits());
             RecruitCommanderUtil.setRecruitsListen(army.getAllRecruitUnits(), true);
         }
         this.releaseFactionOffensive();
+    }
+
+    /**
+     * The army keeps the ground it is standing on when its commander falls.
+     *
+     * <p>An attack commander leads from the front and dies early in an assault. Its troops
+     * follow it via {@code setProtectUUID}/{@code setShouldProtect}, so the moment it died
+     * they had no anchor left: the old handling set them to follow state 0 ("wander freely"),
+     * which let them drift straight out of the claim they were besieging. The siege only counts
+     * enemy-faction units that are <i>inside</i> the claim, so the attacker count collapsed in a
+     * single tick (15 -> 3 observed) and the siege was ABORTED just as it was being won.</p>
+     *
+     * <p>Instead, clear the (now dangling) protect target and pin each survivor to where it
+     * stands — the same mechanism {@code FormationUtils.lineFormation} uses for a hold order:
+     * {@code setHoldPos(position)} then {@code setFollowState(3)}. They keep fighting whatever
+     * is next to them, stay inside the claim, and the siege keeps counting them.</p>
+     */
+    private void holdGroundAfterCommanderDeath(List<AbstractRecruitEntity> units) {
+        for (AbstractRecruitEntity recruit : units) {
+            if (recruit == null || !recruit.isAlive()) continue;
+            recruit.setShouldProtect(false);
+            recruit.setProtectUUID(Optional.empty());
+            recruit.setHoldPos(recruit.position());
+            recruit.setFollowState(3); // hold the position just set
+            recruit.isInFormation = false;
+        }
     }
 
     /**

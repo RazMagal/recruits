@@ -12,6 +12,7 @@ import com.talhanation.recruits.util.NPCArmy;
 import com.talhanation.recruits.world.RecruitsClaim;
 import com.talhanation.recruits.world.RecruitsFaction;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -19,6 +20,9 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.scores.PlayerTeam;
 
@@ -96,20 +100,16 @@ public class NpcOffensiveManager {
         //
         // MOTION_BLOCKING_NO_LEAVES, not WORLD_SURFACE: WORLD_SURFACE returns the top of tree
         // canopy and of water, so the waypoint sat in mid-air above the target and arrival never
-        // registered.
+        // registered. MOTION_BLOCKING_NO_LEAVES still counts fluids though, so over a lake it
+        // gives the WATER SURFACE — the commander cannot stand there, never "arrives", and the
+        // offensive stalls. groundWaypoint() moves such a waypoint to the nearest dry footing.
         ChunkPos nearestChunk = findNearestChunk(targetClaim, center);
         if (nearestChunk != null) {
-            BlockPos edgePos = level.getHeightmapPos(
-                    net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                    new BlockPos(nearestChunk.getMiddleBlockX(), 0, nearestChunk.getMiddleBlockZ()));
-            commander.WAYPOINTS.push(edgePos);
+            commander.WAYPOINTS.push(groundWaypoint(level, nearestChunk.getMiddleBlockX(), nearestChunk.getMiddleBlockZ()));
         }
 
         ChunkPos claimCenter = targetClaim.getCenter();
-        BlockPos centerPos = level.getHeightmapPos(
-                net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
-                new BlockPos(claimCenter.getMiddleBlockX(), 0, claimCenter.getMiddleBlockZ()));
-        commander.WAYPOINTS.push(centerPos);
+        commander.WAYPOINTS.push(groundWaypoint(level, claimCenter.getMiddleBlockX(), claimCenter.getMiddleBlockZ()));
 
         // Assign attack force — skip the first 'reserve' recruits (closest to village)
         List<AbstractRecruitEntity> attackForce = garrison.subList(reserve, garrison.size());
@@ -131,6 +131,56 @@ public class NpcOffensiveManager {
                 attackForce.size());
 
         return true;
+    }
+
+    /** How far to look for dry land when a waypoint lands on water. */
+    private static final int WAYPOINT_SEARCH_RADIUS = 24;
+
+    /**
+     * A surface position at (x, z) that a marching army can actually reach, i.e. one with
+     * solid, non-liquid footing. If the column itself is water — a lake or river inside the
+     * target claim — the nearest walkable column within {@link #WAYPOINT_SEARCH_RADIUS} is
+     * used instead; the commander could never path onto open water, so it never registered
+     * its arrival and the whole offensive sat still. Falls back to the raw surface position
+     * when there is no dry land nearby, which is no worse than the old behaviour.
+     */
+    private static BlockPos groundWaypoint(ServerLevel level, int x, int z) {
+        BlockPos direct = surfacePos(level, x, z);
+        if (isStandable(level, direct)) return direct;
+
+        for (int r = 1; r <= WAYPOINT_SEARCH_RADIUS; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.abs(dx) != r && Math.abs(dz) != r) continue; // ring edge only
+                    BlockPos candidate = surfacePos(level, x + dx, z + dz);
+                    if (isStandable(level, candidate)) return candidate;
+                }
+            }
+        }
+        return direct;
+    }
+
+    /**
+     * First free block above the terrain at (x, z).
+     *
+     * <p>Deliberately asks the chunk instead of {@code level.getHeight(...)}: the latter
+     * answers a flat {@code getMinBuildHeight()} for any column whose chunk is not loaded
+     * (it checks {@code hasChunk()} and never loads one), and the claim being attacked is by
+     * definition far from the attacking faction — so the waypoint could silently end up at
+     * the bottom of the world.</p>
+     */
+    private static BlockPos surfacePos(ServerLevel level, int x, int z) {
+        LevelChunk chunk = level.getChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
+        int y = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15) + 1;
+        return new BlockPos(x, Math.max(y, level.getMinBuildHeight() + 1), z);
+    }
+
+    /** Solid, dry footing with a body's worth of non-liquid space above it. */
+    private static boolean isStandable(ServerLevel level, BlockPos pos) {
+        if (pos.getY() <= level.getMinBuildHeight() || pos.getY() >= level.getMaxBuildHeight()) return false;
+        BlockState below = level.getBlockState(pos.below());
+        if (below.isAir() || below.liquid() || !below.isSolid()) return false;
+        return !level.getBlockState(pos).liquid() && !level.getBlockState(pos.above()).liquid();
     }
 
     private static ChunkPos findNearestChunk(RecruitsClaim claim, BlockPos from) {

@@ -234,6 +234,7 @@ public class SettlementBuilder {
      * or already built on (anything that is not natural terrain, vanilla village included).
      */
     static int siteFloor(ServerLevel level, int x, int z, int wsx, int wsz, int height, int maxSlope) {
+        int worldFloor = level.getMinBuildHeight();
         int[] heights = new int[wsx * wsz];
         int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
         int i = 0;
@@ -246,12 +247,18 @@ public class SettlementBuilder {
                 if (maxY - minY > maxSlope) return Integer.MIN_VALUE;
                 BlockState below = level.getBlockState(new BlockPos(x + dx, gy - 1, z + dz));
                 if (below.liquid() || below.is(Blocks.ICE) || below.is(Blocks.PACKED_ICE)) return Integer.MIN_VALUE;
+                // Broken terrain: a column standing on the bedrock shell (or on nothing at all)
+                // is the inside of a void pit, not a building site. Building there would put the
+                // floor below the world and the clear pass would eat the bedrock.
+                if (below.is(Blocks.BEDROCK) || below.isAir() || gy - 1 <= worldFloor) return Integer.MIN_VALUE;
             }
         }
         // median ground = floor
         int[] sorted = heights.clone();
         Arrays.sort(sorted);
         int floorY = sorted[sorted.length / 2];
+        // the canvas floor lands at floorY - 1 and pours a foundation below that
+        if (floorY - 1 < worldFloor + 1) return Integer.MIN_VALUE;
 
         // nothing man-made from a bit below the floor to the roof, with a 1-block margin around
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
@@ -447,8 +454,10 @@ public class SettlementBuilder {
                 int gy = StructureCanvas.groundY(level, x + dx, z + dz);
                 p.set(x + dx, gy - 1, z + dz);
                 int guard = 0;
-                while (guard++ < 12 && isWallBlock(level.getBlockState(p), palette)) p.move(0, -1, 0);
-                gy = p.getY() + 1;
+                while (guard++ < 12 && p.getY() > level.getMinBuildHeight()
+                        && !level.getBlockState(p).is(Blocks.BEDROCK)
+                        && isWallBlock(level.getBlockState(p), palette)) p.move(0, -1, 0);
+                gy = Math.max(p.getY() + 1, level.getMinBuildHeight() + 1);
                 heights[i++] = gy;
                 minY = Math.min(minY, gy); maxY = Math.max(maxY, gy);
             }
@@ -456,7 +465,9 @@ public class SettlementBuilder {
         if (maxY - minY > 3) return Integer.MIN_VALUE;
         int[] sorted = heights.clone();
         Arrays.sort(sorted);
-        return sorted[sorted.length / 2];
+        int floorY = sorted[sorted.length / 2];
+        if (floorY - 1 < level.getMinBuildHeight() + 1) return Integer.MIN_VALUE;
+        return floorY;
     }
 
     private static boolean isWallBlock(BlockState s, SettlementPalette palette) {
@@ -527,9 +538,13 @@ public class SettlementBuilder {
         // not lever the whole segment up onto its roof
         if (openHeights.isEmpty()) for (int g : ground) openHeights.add(g);
         Collections.sort(openHeights);
-        int base = openHeights.get(Math.min(openHeights.size() - 1, (int) Math.ceil(0.85 * (openHeights.size() - 1))));
+        int worldFloor = level.getMinBuildHeight();
+        int base = Math.max(openHeights.get(Math.min(openHeights.size() - 1, (int) Math.ceil(0.85 * (openHeights.size() - 1)))),
+                worldFloor + 1);
+        // the segment fills DOWN from base by offsets[x]; never past the world floor
+        int maxDown = Math.max(0, base - (worldFloor + 1));
         int[] offsets = new int[16];
-        for (int x = 0; x < 16; x++) offsets[x] = Math.max(0, Math.min(8, base - ground[x]));
+        for (int x = 0; x < 16; x++) offsets[x] = Math.max(0, Math.min(Math.min(8, maxDown), base - ground[x]));
 
         BlockPos origin = new BlockPos(start.getX(), base, start.getZ());
         StructureCanvas canvas = new StructureCanvas(origin, 16, 10, 1, rot);

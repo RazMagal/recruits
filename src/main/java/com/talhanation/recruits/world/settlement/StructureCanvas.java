@@ -2,12 +2,14 @@ package com.talhanation.recruits.world.settlement;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 import java.util.*;
@@ -141,16 +143,38 @@ public final class StructureCanvas {
     /**
      * Heightmap-based "ground" that ignores grass, flowers and leaves so buildings sit on
      * the soil, not on a bush.
+     *
+     * <p><b>THE VOID-PIT BUG.</b> This used to call {@code level.getHeight(...)}, and
+     * {@link net.minecraft.world.level.Level#getHeight} answers a flat
+     * {@code getMinBuildHeight()} for any column whose chunk is <i>not currently loaded</i> —
+     * it tests {@code hasChunk()} and never loads one. The settlement AI builds towns wherever
+     * a faction lives, which is almost always far from every player, so most probes hit that
+     * branch: on a superflat the heightmap said -64 instead of -60, the walk below then found
+     * void air (which is {@code REPLACEABLE}, hence "soft cover") and burned its whole 8-step
+     * guard, and the answer came back -72. Callers put the floor at -73, and {@link #commit}
+     * cleared "terrain" from there upwards — taking the bedrock shell at -64 and the dirt and
+     * grass above it with it. The result was a void pit that killed everything that walked in,
+     * and it was self-propagating: the all-air column it left behind made the next probe give
+     * -72 again even once the chunk WAS loaded.</p>
+     *
+     * <p>So: force the chunk in (the commit pass writes to it moments later anyway, which loads
+     * it regardless), stop at bedrock, and never answer below {@code minBuildHeight + 1}.</p>
      */
     public static int groundY(ServerLevel level, int x, int z) {
-        int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        int worldFloor = level.getMinBuildHeight();
+        LevelChunk chunk = level.getChunk(SectionPos.blockToSectionCoord(x), SectionPos.blockToSectionCoord(z));
+        int surface = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15) + 1;
+        int y = Math.max(surface, worldFloor + 1);
         BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos(x, y - 1, z);
         // MOTION_BLOCKING counts fluids; step down through water so docks etc. sit on the bed
         int guard = 0;
-        while (guard++ < 8 && (level.getBlockState(p).liquid() || isSoftCover(level.getBlockState(p)))) {
+        while (guard++ < 8 && p.getY() > worldFloor) {
+            BlockState cur = level.getBlockState(p);
+            if (cur.is(Blocks.BEDROCK)) break;              // the world floor: there is no "below"
+            if (!cur.liquid() && !isSoftCover(cur)) break;  // solid ground found
             p.move(0, -1, 0);
         }
-        return p.getY() + 1;
+        return Math.max(p.getY() + 1, worldFloor + 1);
     }
 
     private static boolean isSoftCover(BlockState s) {
@@ -191,6 +215,10 @@ public final class StructureCanvas {
      */
     public void commit(ServerLevel level, BlockState foundation, boolean clearAbove, boolean pourFoundation) {
         int floorY = origin.getY();
+        // Nothing this pass does may reach below the world floor, and BEDROCK is never touched:
+        // clearing it opened a hole straight into the void that swallowed villagers (and once a
+        // whole siege force), and left an all-air column that poisoned the next groundY() probe.
+        int worldFloor = level.getMinBuildHeight();
         int wsx = worldSizeX(), wsz = worldSizeZ();
 
         if (clearAbove || pourFoundation) {
@@ -199,10 +227,11 @@ public final class StructureCanvas {
                 for (int dz = 0; dz < wsz; dz++) {
                     int x = origin.getX() + dx, z = origin.getZ() + dz;
                     if (clearAbove) {
-                        for (int y = floorY; y <= floorY + sizeY + 1; y++) {
+                        for (int y = Math.max(floorY, worldFloor); y <= floorY + sizeY + 1; y++) {
                             p.set(x, y, z);
                             if (keepTerrain.contains(p) || blocks.containsKey(p)) continue;
                             BlockState cur = level.getBlockState(p);
+                            if (cur.is(Blocks.BEDROCK)) continue;
                             if (!cur.isAir() && isNatural(cur) && !cur.is(BlockTags.BASE_STONE_OVERWORLD)
                                     && !cur.is(BlockTags.DIRT) && !cur.is(BlockTags.SAND) && !cur.is(Blocks.GRAVEL)) {
                                 level.setBlock(p, Blocks.AIR.defaultBlockState(), PLACE_FLAGS);
@@ -215,10 +244,10 @@ public final class StructureCanvas {
                     }
                     if (pourFoundation) {
                         // from one below the floor downwards until we hit solid ground (max 8 deep)
-                        for (int y = floorY - 1; y >= floorY - 8; y--) {
+                        for (int y = floorY - 1; y >= floorY - 8 && y >= worldFloor; y--) {
                             p.set(x, y, z);
                             BlockState cur = level.getBlockState(p);
-                            if (isSolidGround(cur)) break;
+                            if (cur.is(Blocks.BEDROCK) || isSolidGround(cur)) break;
                             level.setBlock(p, foundation, PLACE_FLAGS);
                         }
                     }

@@ -300,3 +300,109 @@ Once the log prints "is launching an attack", `/tp @s 16000 -60 800` (792 blocks
 `marchpos` `tellraw`s the leader's x/z and the recruit count in the war box, which is the
 only way to see the army once no player is near it (command *feedback* inside a function
 is silenced — you must `tellraw` or `say` the values out).
+
+---
+
+## 6b. Three fixes, 2026-08-22 (void pits, water waypoints, commander death)
+
+### FIXED / VERIFIED — the settlement builder dug VOID PITS through bedrock
+**Symptom.** `built TOWN_HALL at [16250, -73, 0]` in a superflat world whose surface is
+y = -61. The build cleared the site from -73 *upwards*, which took the bedrock shell at
+-64 and the dirt/grass above it with it, leaving a hole into the void that killed
+villagers and, once, an entire attacking army mid-siege ("fell out of the world"), which
+aborted a siege that was being won.
+
+**Root cause (found 2026-08-22).** `Level.getHeight(Heightmap.Types, x, z)` returns a flat
+`getMinBuildHeight()` for any column whose chunk is **not currently loaded** — it tests
+`hasChunk()` and never loads one (verified against the 1.20.1 bytecode:
+`hasChunk -> ifeq -> getMinBuildHeight`). `StructureCanvas.groundY` called it, and the
+settlement AI builds towns wherever a faction lives, which is almost always far outside any
+player's view distance. So the heightmap said -64 instead of -60, the walk below it hit void
+air (which is in `BlockTags.REPLACEABLE`, i.e. "soft cover") and burned its whole 8-step
+guard, and the answer came back **-72** = -64 - 8. `siteFloor` made that the floor and the
+canvas origin `floorY - 1` = **-73** — exactly the number in the logs. `commit()`'s
+`clearAbove` loop then ran from -73 up and deleted everything "natural", and `isNatural()`
+includes `Blocks.BEDROCK`. The writes themselves *do* load the chunk (`Level.setBlock` goes
+through `getChunkAt`), which is why the pit was real. It was self-propagating too: the
+all-air column left behind made the next probe answer -72 even with the chunk loaded.
+
+**Correlation that pinned it down:** in one session the same faction built at -61 next to
+the player and at -73 two thousand blocks away, in the same minute.
+
+**Fix** (`world/settlement/StructureCanvas.java`, `world/SettlementBuilder.java`):
+- `groundY()` asks the chunk directly (`level.getChunk(...).getHeight(...)`, a blocking load)
+  instead of `level.getHeight()`, stops the downward walk at bedrock, and never answers below
+  `minBuildHeight + 1`.
+- `commit()` never touches `Blocks.BEDROCK` in either the clear pass or the foundation pour,
+  and both loops are clamped to `>= minBuildHeight`.
+- `siteFloor()` rejects a site whose column stands on bedrock/nothing, or whose median floor
+  would land at or below the world floor; `siteFloorIgnoringWalls()` clamps the same way;
+  `buildSegment()` clamps the wall base and its downward fill offsets.
+
+**Evidence.** Before (unfixed build, player 2000 blocks away):
+`built WALL_SEGMENT at [15936, -72, -32]`, probe at that trench -> `bedrock@-64 = 0 0 0`,
+`air@-61 = 1`, `air@-63 = 1`, control 8 blocks west -> `bedrock@-64 = 1`
+(`logs/shots/voidpit-before.png`, `logs/shots/voidpit-before-inside.png` — the camera stands
+at y = -68, *under* the world). After: a fresh faction at x = 19000 was built with `buildAll`
+while the player stood 19,000 blocks away — **59 structures, all at y = -60 or -61, none
+below**; 12 probes across town hall / keep / market / forge / stables / farms / barracks /
+gates / corner towers all printed `bedrock = 1` (`logs/shots/town-nopit-after.png`). The
+older damaged towns also went back to building at -60/-61 and now log
+"no site for WALL_SEGMENT" over their old pits instead of digging deeper.
+
+### FIXED — attack waypoints landing on water
+`NpcOffensiveManager.marshalAttackForce` set both waypoints with
+`MOTION_BLOCKING_NO_LEAVES`, which fixed tree canopy but still counts fluids, so over a lake
+inside the target claim the waypoint sat on the **water surface**: the commander cannot stand
+there, never registers arrival, and the offensive stalls. Both waypoints now go through
+`groundWaypoint()`, which spiral-searches out to 24 blocks for a column with solid, non-liquid
+footing and falls back to the raw surface if there is none. Its `surfacePos()` helper also
+asks the chunk directly rather than `level.getHeight()` — the same unloaded-chunk trap as
+above, and the claim under attack is by definition far from the attacker, so the waypoint
+could otherwise be placed at the bottom of the world. The superflat dev world has no lakes,
+so this one is code review + compile + a live offensive that still marched and besieged
+normally.
+
+### FIXED — the siege collapsed when the attack commander died
+The commander leads from the front and dies early. Its army follows it through
+`setProtectUUID`/`setShouldProtect`, and `AbstractLeaderEntity.die()` used to hand them to
+`RecruitCommanderUtil.setRecruitsWanderFreely` (follow state 0). They drifted out of the claim
+they were besieging, and since `ClaimEvents.classifyEntities` only counts enemy-faction units
+*inside* the claim, the attacker count collapsed in one tick (15 -> 3 observed) and the siege
+was ABORTED. `die()` now calls `holdGroundAfterCommanderDeath()`: clear the dangling protect
+target, `setHoldPos(position())`, `setFollowState(3)` — the exact hold mechanism
+`FormationUtils.lineFormation` uses. The survivors keep fighting where they stand, stay inside
+the claim, and the siege keeps counting them. (`die()` still releases the faction's
+active-offensive slot.)
+
+**Live verification (2026-08-22).** Two NPC factions ~170 blocks apart at x = 19000
+(`plains_hold_3`, defender, tier-3 walled town) and x = 19180 (`plains_hold_4`, attacker,
+20 recruits), `setRelations … ENEMY`, offensive launched with 15 recruits, real siege running
+at `19 attackers vs 9 defenders, health 2230/2230`. Killed the commander with
+`/kill @e[type=recruits:patrol_leader,x=18950,y=-100,z=-120,dx=160,dy=120,dz=220]`:
+
+```
+04:09:11  Siege on 'Plains Hold': 19 attackers vs 9 defenders, health 2209/2230
+04:09:14  Named entity CommanderEntity['Commander'/858 …] died: Commander was killed
+04:09:16  Siege on 'Plains Hold': 18 attackers vs 9 defenders, health 2206/2230   <- no collapse
+…
+04:11:57  Siege on 'Plains Hold' SUCCEEDED — claim conquered by 'plains_hold_4'.
+```
+
+The count went 19 -> 18 (the commander itself) and stayed there for the whole remaining
+2m43s; before the fix the same event took it to 3 and the siege ABORTED. A follow-state census
+right after the kill: `hold3=15 wander0=3 protect5=0` — the 15 army members hold, the 3
+surviving home-reserve recruits (never in the army) still wander, and nobody is left protecting
+a dead commander. Screenshot of the conquered town:
+`logs/shots/siege-conquered-after-commander-death.png`.
+
+### Not fixed here (found while testing): sieges start on merely *detected* enemies
+`ClaimEvents.tickDetection` counts attackers with `getLivingEntitiesInClaim(..., detectionBonus)`,
+and with a bonus > 0 that helper returns **everything in the inflated bounding box without the
+chunk-membership filter**. `tickActiveSieges` then counts with `detectionBonus = 0`, i.e. strictly
+inside the claim. So a force standing near a well-towered town (watchtowers raise the bonus)
+starts a siege it is not actually in, and the very next siege tick logs
+"ABORTED — attackers dropped to 0 (< 10)". Observed here repeating every ~15 s until the army
+actually walked in. Harmless-looking but it burns the claim's siege state and spams
+`sendVillagersHome`. Fix would be to gate the start on the strict in-claim count (keep the
+detection bonus for the *warning*/aggro path only).
