@@ -29,6 +29,8 @@ import java.util.List;
 import java.util.Set;
 
 public class NpcFactionAIManager {
+    /** How long one tracked offensive holds the faction's single attack slot (30 minutes). */
+    private static final long OFFENSIVE_TIMEOUT_TICKS = 30L * 60L * 20L;
 
     public void tick(ServerLevel level) {
         if (!RecruitsServerConfig.EnableNpcFactions.get()) return;
@@ -463,7 +465,25 @@ public class NpcFactionAIManager {
         );
         if (garrison.size() < RecruitsServerConfig.NpcMinGarrisonForAttack.get()) return;
 
-        // Check no offensive already in progress
+        // Check no offensive already in progress.
+        // The tracked commander first: the garrison scan below only covers 200 blocks around the
+        // village, so once an army marched past that the faction launched a fresh one every
+        // evaluation tick.
+        //
+        // The timeout is evaluated UNCONDITIONALLY, not only when the commander is missing. An
+        // attack commander is setPersistenceRequired() with cycle=false, so it patrols its two
+        // waypoints forever and never despawns — keying purely on "is it still alive" would let
+        // each faction launch exactly one offensive per world, ever. (A commander that actually
+        // dies releases the slot immediately via AbstractLeaderEntity.die().)
+        java.util.UUID active = faction.getActiveOffensiveCommander();
+        if (active != null) {
+            Entity commander = level.getEntity(active);
+            boolean timedOut = level.getGameTime() - faction.getOffensiveStartTick() >= OFFENSIVE_TIMEOUT_TICKS;
+            if (!timedOut && commander != null && commander.isAlive()) return;
+            faction.clearActiveOffensive();
+            FactionEvents.recruitsFactionManager.save(level);
+        }
+
         for (AbstractRecruitEntity e : garrison) {
             if (e instanceof CommanderEntity) return;
         }

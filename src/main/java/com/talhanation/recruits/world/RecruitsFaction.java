@@ -38,6 +38,9 @@ public class RecruitsFaction {
     private long lastOffensiveTick = 0;
     private int militaryStrength = 0;
     private SettlementData settlementData = new SettlementData();
+    /** Commander leading this faction's one in-flight offensive, if any. */
+    @Nullable private java.util.UUID activeOffensiveCommander;
+    private long offensiveStartTick = 0;
 
     public RecruitsFaction(String stringID, String teamLeaderName, CompoundTag banner) {
         this.stringID = stringID;
@@ -237,6 +240,21 @@ public class RecruitsFaction {
     public SettlementData getSettlementData() { return settlementData; }
     public void setSettlementData(SettlementData data) { this.settlementData = data; }
 
+    @Nullable
+    public java.util.UUID getActiveOffensiveCommander() { return activeOffensiveCommander; }
+
+    public long getOffensiveStartTick() { return offensiveStartTick; }
+
+    public void setActiveOffensive(java.util.UUID commander, long startTick) {
+        this.activeOffensiveCommander = commander;
+        this.offensiveStartTick = startTick;
+    }
+
+    public void clearActiveOffensive() {
+        this.activeOffensiveCommander = null;
+        this.offensiveStartTick = 0;
+    }
+
     @Override
     public String toString() {
         return this.getStringID();
@@ -285,6 +303,10 @@ public class RecruitsFaction {
         nbt.putLong("lastOffensiveTick", this.lastOffensiveTick);
         nbt.putInt("militaryStrength", this.militaryStrength);
         nbt.put("settlementData", this.settlementData.toNBT());
+        if (activeOffensiveCommander != null) {
+            nbt.putUUID("activeOffensiveCommander", this.activeOffensiveCommander);
+            nbt.putLong("offensiveStartTick", this.offensiveStartTick);
+        }
 
         return nbt;
     }
@@ -337,6 +359,10 @@ public class RecruitsFaction {
         team.militaryStrength = nbt.getInt("militaryStrength");
         if (nbt.contains("settlementData")) {
             team.settlementData = SettlementData.fromNBT(nbt.getCompound("settlementData"));
+        }
+        if (nbt.hasUUID("activeOffensiveCommander")) {
+            team.activeOffensiveCommander = nbt.getUUID("activeOffensiveCommander");
+            team.offensiveStartTick = nbt.getLong("offensiveStartTick");
         }
         return team;
     }

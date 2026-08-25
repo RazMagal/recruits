@@ -168,12 +168,105 @@ musters at the position of the first attack-force recruit, i.e. on walkable grou
 Verified: attack marshalled at 00:20:29, siege started at 00:21:43 — 145 blocks marched
 with no teleport help.
 
+**FIXED / VERIFIED — long-range unattended march (2026-08-22).** An army now marches the
+full distance to an enemy claim and takes it with the player nowhere near. Verified with
+two fresh factions 250 blocks apart at x~16000 and the player parked at (16000,-60,800),
+792 blocks away — six times the 8-chunk simulation distance — for the whole march, siege
+and conquest. The cause was NOT the `ticking` flag; four separate defects:
+
+- **The forced-chunk window was too small.** `AbstractChunkLoaderEntity` force-loads a
+  3x3 window, and a radius-r window only *guarantees* 16*r blocks of margin (the leader can
+  be standing on a chunk edge), while `lineFormation` stacks ranks 1.75*1.75 blocks apart —
+  18 men is ~15 blocks deep, 30 men ~24. The rear ranks fell outside, stopped
+  entity-ticking, unloaded, and `NPCArmy.updateArmy()` (which filters on `isAlive`) dropped
+  them for good. `getChunkLoadRadius()` is now a hook on the chunk loader;
+  `AbstractLeaderEntity` sizes it from the column depth plus 8 blocks of slack (1-3) while
+  `PATROLLING`/`ATTACKING`/`WAITING` with a non-empty army, and drops back to 1 otherwise.
+  `WAITING` is included because a leader passes through it on every waypoint arrival, and
+  collapsing to radius 1 for those ticks unforced and re-forced up to 40 chunks twice over.
+- **The window churned every tick.** `RecruitsChunk` had no `equals`/`hashCode`, so
+  `currentChunk.equals(loadedChunk.get())` was never true and every leader un-forced and
+  re-forced all 9 chunks EVERY tick — each re-add a blocking full chunk load on the server
+  thread. Added `equals`/`hashCode`; the radius is persisted as `chunkRadius` in NBT so a
+  reload releases exactly what it forced.
+- **Nothing recovered a straggler.** `RecruitProtectEntityGoal` only searches 32 blocks
+  for its protectee and `clear()`s `shouldProtect` when it fails, so a unit that fell
+  behind was gone permanently. `AbstractLeaderEntity.marchCohesionTick()` (every 20 ticks
+  during a march) re-resolves the roster from its stored UUIDs every 100 ticks and
+  teleports up to 5 units per pass back onto their own formation slot when they are >48
+  blocks from it, or further from the leader than the window's guaranteed 16*radius margin.
+  It moves the **mount** rather than the rider (`HorsemanEntity` only ever spawns one horse,
+  so dismounting a straggler would make it infantry for good) and does **not** re-set
+  `shouldProtect`: `lineFormation` has just called `setFollowState(3)`, which clears that
+  flag, and setting it again leaves hold-pos and protect both active — `RecruitProtectEntityGoal`
+  outranks `RecruitHoldPosGoal`, so the unit would chase the leader instead of taking its slot.
+- **The waypoint was outside the path region.** Vanilla builds the path search region from
+  the mob's own position and its FOLLOW_RANGE (128 for a commander), so a waypoint 250
+  blocks away simply falls outside it: `PathFinder` cannot reach the target node, the path
+  is discarded, and the army stands still. It now paths in 24-block hops along the same
+  bearing — always a reachable node. The hop is only snapped to the surface where
+  `level.hasChunkAt()` is already true, so it never triggers synchronous chunk *generation*
+  on the server thread.
+- **A stationary loader could end up forcing nothing.** Forge fires the
+  `LoadingValidationCallback` *before* it reinstates persisted tickets, so anything the
+  callback drops is gone — but `loadedChunk`/`loadedRadius` still come back from NBT, and
+  the "nothing changed" early return then skipped forcing entirely. A marching leader
+  self-heals at the next chunk boundary; an idle one never would. `updateChunkLoading` now
+  does one forced resync pass per load (re-adding an already-forced chunk is a no-op in
+  Forge) and skips work entirely while `isDeadOrDying()`.
+
+`setForceChunk` is back to `ticking=false` (superseding commit `730d41af`, which flipped it
+to `true`): Forge grants a level-31 ENTITY_TICKING ticket either way, so entities inside
+tick regardless. The flag only adds random block ticks and **hostile mob spawning** with no
+player around, which turned night marches into endless `State.ATTACKING` against spawned
+mobs. `Main.setup()` now registers a `ForgeChunkManager.setForcedChunkLoadingCallback` that
+drops legacy *ticking* entity tickets on level load — they are persisted in
+`<world>/data/chunks.dat`, re-applied on every boot, and nothing could ever release them
+once we stopped registering ticking tickets to match. Non-ticking entity tickets are kept
+so an interrupted march resumes after a restart. (Verified: "Released 18 legacy ticking
+chunk ticket(s) in minecraft:overworld" on the first boot, and no `TickingEntities` entries
+left in `chunks.dat` afterwards.) `remove(RemovalReason)` also releases tickets on any
+destroying removal, not just `die()` — `discard()` used to leak them forever.
+
+**FIXED — one army per faction.** `evaluateOffensive` only checked for a `CommanderEntity`
+within 200 blocks of the village, so the moment an army marched past that the faction
+marshalled a fresh one every 2 minutes. `RecruitsFaction` now tracks
+`activeOffensiveCommander` + `offensiveStartTick` (persisted in **`RecruitsTeamSaveData`**,
+the real save path, and in `RecruitsFaction.toNBT/fromNBT`), set by `marshalAttackForce`
+and checked first in `evaluateOffensive`. The 30-minute timeout is evaluated
+**unconditionally**, not only when the commander has vanished: an attack commander is
+`setPersistenceRequired()` with `cycle=false`, so it patrols its two waypoints forever and
+never despawns — keying only on "is it still alive" would have let each faction launch
+exactly one offensive per world, ever. A commander that really dies releases the slot at
+once via `AbstractLeaderEntity.die()`.
+
+**FIXED — waypoint order and heightmap.** `WAYPOINTS` is a `Stack` but the patrol walks it
+by index from 0, so the first push is the first destination — `marshalAttackForce` pushed
+the claim CENTRE first, marching the army through the whole town and back out. Edge is now
+pushed first. Both waypoints also used `Heightmap.Types.WORLD_SURFACE`, which returns the
+top of tree canopy and of water; now `MOTION_BLOCKING_NO_LEAVES`, so arrival registers.
+Separately, `AbstractLeaderEntity`'s arrival test compared a **squared** distance against
+the linear `getDistanceToReachWaypoint()` (5), so it only fired inside ~2.2 blocks and a
+patrol could stall on a waypoint forever; it now compares against the square.
+
 **STILL OPEN (follow-ups):**
-- Long-range marches beyond the player's simulation distance (~128 blocks) are still
-  unproven. `AbstractChunkLoaderEntity.setForceChunk` now forces chunks with
-  `ticking=true` (they were loaded but not ticking), but that was not exercised at range
-  in this test — both towns were inside one simulation radius. Adjacent-faction attacks
-  are the realistic case; up to the 300-block `NpcMaxAttackRange` still needs a run.
+- **Settlements dig void pits in low-floor worlds (new, found 2026-08-22).** In the
+  superflat dev world (grass y=-61, bedrock y=-64) `NPC Faction 'Plains Domain' built
+  TOWN_HALL at [16250, -73, 0]` — the builder cleared the site down to an origin *below*
+  `minBuildHeight`, so the bedrock went with it and a hole straight to the void was left at
+  the town centre. It killed a villager 4 s after `sendVillagersHome`, then the attacking
+  commander and ten of its recruits ("fell out of the world", y -190 to -245), which aborted
+  an otherwise-winning siege. Probe: at the town hall `air@-61/-62/-63/-64 = 1111`, at a
+  control point 50 blocks away `0000`. Nothing to do with chunk loading — the settlement
+  builder needs to clamp its foundation depth to `level.getMinBuildHeight()`.
+- Waypoints over **water** are still unreachable: water is motion-blocking, so
+  `MOTION_BLOCKING_NO_LEAVES` returns the water surface just like `WORLD_SURFACE` did. Only
+  the tree-canopy half of that bug is fixed.
+- A leader that walks through a **portal** still leaks its old level's chunk tickets.
+  `Entity.removeAfterChangingDimensions()` calls `setRemoved(CHANGED_DIMENSION)` directly
+  rather than `remove(RemovalReason)`, and `CHANGED_DIMENSION.shouldDestroy()` is false
+  anyway, so neither the new `remove()` override nor Main's callback (which only drops
+  *ticking* tickets) cleans them up. Pre-existing, not made worse.
 - The attack commander leads from the front and gets killed quickly; when it dies the
   army loses its protect target and the siege collapses (observed: attackers 15 -> 3 in
   one tick, siege ABORTED). A siege that has begun probably should not depend on the
@@ -197,3 +290,13 @@ ticking:
    "SUCCEEDED — claim conquered by …". `/recruits admin claimManager getClaimAtPosition`
    (note: `claimManager` is a sibling of `diplomacyManager`, not nested under it) confirms
    which claim you are standing in; `… claimManager setHealth <n>` shortens a long drain.
+
+Long-range repro (proven, 2026-08-22): same as above but put the two towns 250 blocks
+apart in virgin terrain (x~16000, z~8), and seed them **one at a time** — a noble only
+founds its faction while it is ticking, so teleport to each site before summoning there.
+Once the log prints "is launching an attack", `/tp @s 16000 -60 800` (792 blocks away,
+6x the 8-chunk simulation distance) and watch `logs/client.log` only. Datapack functions
+`marchspawn1` / `marchspawn2` / `marchwar` / `marchpos` in the showcase datapack do this;
+`marchpos` `tellraw`s the leader's x/z and the recruit count in the war box, which is the
+only way to see the army once no player is near it (command *feedback* inside a function
+is silenced — you must `tellraw` or `say` the values out).

@@ -18,7 +18,10 @@ import de.maxhenkel.corelib.net.Message;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
+import com.mojang.datafixers.util.Pair;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.common.world.ForgeChunkManager;
 import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -34,6 +37,9 @@ import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.simple.SimpleChannel;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+
+import java.util.Map;
+import java.util.UUID;
 
 @Mod(Main.MOD_ID)
 public class Main {
@@ -94,6 +100,30 @@ public class Main {
         MinecraftForge.EVENT_BUS.register(new UpdateChecker());
         MinecraftForge.EVENT_BUS.register(new ClaimEvents());
         MinecraftForge.EVENT_BUS.register(this);
+
+        // Drop legacy TICKING entity chunk tickets when a level loads.
+        // AbstractChunkLoaderEntity now always forces chunks with ticking=false: Forge grants a
+        // level-31 ENTITY_TICKING ticket either way, so leaders and their armies keep ticking,
+        // and the flag only adds random block ticks + hostile mob spawning with no player around
+        // (which derailed night marches into endless combat). Tickets written by earlier builds
+        // are persisted in <world>/data/chunks.dat and re-applied on every boot, and nothing else
+        // can ever release them because we no longer register any ticking ticket to match.
+        // NON-ticking entity tickets are deliberately kept: they are what lets an interrupted
+        // march resume after a server restart.
+        event.enqueueWork(() -> ForgeChunkManager.setForcedChunkLoadingCallback(MOD_ID, (level, ticketHelper) -> {
+            int removed = 0;
+            for (Map.Entry<UUID, Pair<LongSet, LongSet>> entry : ticketHelper.getEntityTickets().entrySet()) {
+                // getSecond() == the fully-ticking set. The map is unmodifiable and does not
+                // reflect removals, so removing while iterating it is safe (Forge javadoc).
+                for (long chunk : entry.getValue().getSecond()) {
+                    ticketHelper.removeTicket(entry.getKey(), chunk, true);
+                    removed++;
+                }
+            }
+            if (removed > 0) {
+                LOGGER.info("Released {} legacy ticking chunk ticket(s) in {}", removed, level.dimension().location());
+            }
+        }));
 
         SIMPLE_CHANNEL = CommonRegistry.registerChannel(Main.MOD_ID, "default");
 

@@ -67,6 +67,9 @@ public class RecruitsTeamSaveData extends SavedData {
             recruitsFaction.setLastOffensiveTick(nbt.getLong("lastOffensiveTick"));
             recruitsFaction.setMilitaryStrength(nbt.getInt("militaryStrength"));
             if (nbt.contains("settlementData")) recruitsFaction.setSettlementData(SettlementData.fromNBT(nbt.getCompound("settlementData")));
+            if (nbt.hasUUID("activeOffensiveCommander")) {
+                recruitsFaction.setActiveOffensive(nbt.getUUID("activeOffensiveCommander"), nbt.getLong("offensiveStartTick"));
+            }
 
             loadedTeams.put(recruitsFaction.getStringID(), recruitsFaction);
         }
@@ -114,6 +117,10 @@ public class RecruitsTeamSaveData extends SavedData {
             nbt.putLong("lastOffensiveTick", team.getLastOffensiveTick());
             nbt.putInt("militaryStrength", team.getMilitaryStrength());
             nbt.put("settlementData", team.getSettlementData().toNBT());
+            if (team.getActiveOffensiveCommander() != null) {
+                nbt.putUUID("activeOffensiveCommander", team.getActiveOffensiveCommander());
+                nbt.putLong("offensiveStartTick", team.getOffensiveStartTick());
+            }
 
             listTag.add(nbt);
         }

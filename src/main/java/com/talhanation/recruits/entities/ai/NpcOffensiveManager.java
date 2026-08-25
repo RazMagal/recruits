@@ -80,22 +80,36 @@ public class NpcOffensiveManager {
         level.addFreshEntity(commander);
         level.getScoreboard().addPlayerToTeam(commander.getStringUUID(), playerTeam);
 
+        // One offensive per faction at a time. evaluateOffensive() used to only look for a
+        // CommanderEntity within 200 blocks of the village, so as soon as this army marched out
+        // of that radius the faction happily marshalled another one every two minutes.
+        faction.setActiveOffensive(commander.getUUID(), level.getGameTime());
+        FactionEvents.recruitsFactionManager.save(level); // SavedData only writes when marked dirty
+
         // Set waypoints on the GROUND SURFACE at the target (not a fixed y=64, which on
         // most terrain is high in the air and makes the commander's pathfinding fail — so
-        // the army would never march). Push center first, then the nearest edge.
-        ChunkPos claimCenter = targetClaim.getCenter();
-        BlockPos centerPos = level.getHeightmapPos(
-                net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
-                new BlockPos(claimCenter.getMiddleBlockX(), 0, claimCenter.getMiddleBlockZ()));
-        commander.WAYPOINTS.push(centerPos);
-
+        // the army would never march).
+        //
+        // ORDER MATTERS: WAYPOINTS is a Stack but the patrol walks it by index from 0, so the
+        // FIRST push is the first destination. Push the claim EDGE first and the centre second,
+        // otherwise the army marched through the whole town to its middle and then back out.
+        //
+        // MOTION_BLOCKING_NO_LEAVES, not WORLD_SURFACE: WORLD_SURFACE returns the top of tree
+        // canopy and of water, so the waypoint sat in mid-air above the target and arrival never
+        // registered.
         ChunkPos nearestChunk = findNearestChunk(targetClaim, center);
         if (nearestChunk != null) {
             BlockPos edgePos = level.getHeightmapPos(
-                    net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE,
+                    net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                     new BlockPos(nearestChunk.getMiddleBlockX(), 0, nearestChunk.getMiddleBlockZ()));
             commander.WAYPOINTS.push(edgePos);
         }
+
+        ChunkPos claimCenter = targetClaim.getCenter();
+        BlockPos centerPos = level.getHeightmapPos(
+                net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                new BlockPos(claimCenter.getMiddleBlockX(), 0, claimCenter.getMiddleBlockZ()));
+        commander.WAYPOINTS.push(centerPos);
 
         // Assign attack force — skip the first 'reserve' recruits (closest to village)
         List<AbstractRecruitEntity> attackForce = garrison.subList(reserve, garrison.size());

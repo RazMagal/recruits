@@ -19,6 +19,7 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.MenuProvider;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.EntityType;
@@ -229,7 +230,10 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
 
                 if(currentWaypoint != null){
 
-                    if(distance <= this.getDistanceToReachWaypoint()){
+                    // `distance` is distanceToSqr but getDistanceToReachWaypoint() is linear (5 blocks),
+                    // so this only fired inside ~2.2 blocks — a formation leader almost never gets that
+                    // close to a waypoint and the patrol silently stalled on it. Compare squared.
+                    if(distance <= this.getDistanceToReachWaypoint() * this.getDistanceToReachWaypoint()){
 
                         //re-supply at first waypoint
                         boolean isFirstWaypoint = getWaypointIndex() == 0;
@@ -435,14 +439,66 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
         return 5D;
     }
 
+    /** Blocks the leader paths toward at once — see moveToCurrentWaypoint. */
+    private static final double MARCH_PATH_HOP = 24D;
+    /** Rank spacing used by FormationUtils.lineFormation (spacing 1.75, rowDistance = spacing*1.75). */
+    private static final double FORMATION_ROW_PITCH = 1.75D * 1.75D;
+    /** Squared distance from its formation slot past which a unit is considered lost, not lagging. */
+    private static final double COHESION_LOST_DIST_SQ = 48D * 48D;
+    /** Teleports per cohesion pass — a whole army snapping at once looks (and pathes) terrible. */
+    private static final int COHESION_MAX_TELEPORTS = 5;
+
+    /**
+     * Widen the force-loaded window while an army is actually marching. A radius-r window only
+     * GUARANTEES 16*r blocks of entity-ticking margin (the leader can be standing on a chunk
+     * edge), but `lineFormation` stacks ranks 1.75*1.75 blocks apart, so an 18-man column is
+     * ~15 blocks deep and a 30-man one ~24. At radius 1 the rear ranks fell outside, stopped
+     * ticking, unloaded, and `NPCArmy.updateArmy()` dropped them for good.
+     *
+     * WAITING counts as marching: it is the state a leader passes through on every waypoint
+     * arrival, and collapsing to radius 1 for those ticks would unforce and re-force up to 40
+     * chunks twice in a row. Idle/garrisoned leaders do stay at radius 1 so a town does not
+     * force-load 49 chunks.
+     */
+    @Override
+    protected int getChunkLoadRadius() {
+        if (army == null || army.size() == 0) return 1;
+        if (state != State.PATROLLING && state != State.ATTACKING && state != State.WAITING) return 1;
+        int ranks = (int) Math.ceil(army.size() / 4.0);      // lineFormation packs 4 per row
+        double columnDepth = ranks * FORMATION_ROW_PITCH;
+        // +8 blocks of slack so ordinary marching lag does not push the rear rank out.
+        return Mth.clamp((int) Math.ceil((columnDepth + 8D) / 16D), 1, 3);
+    }
+
     protected void moveToCurrentWaypoint() {
         if(this.tickCount % 20 == 0){
-            this.getNavigation().moveTo(currentWaypoint.getX(), currentWaypoint.getY(), currentWaypoint.getZ(), PatrolSpeed.fromIndex(getPatrolSpeed()).toSpeed());
-            Vec3 forward = this.position().vectorTo(this.currentWaypoint.getCenter());
+            // Path in short hops instead of straight at the waypoint. Vanilla builds the path
+            // region from the mob's own position and FOLLOW_RANGE (128 here), so a waypoint 250
+            // blocks away simply falls outside it: PathFinder cannot reach the target node, the
+            // path is discarded and the army stands still. A 24-block hop along the same bearing
+            // is always a reachable node, so the column keeps moving.
+            Vec3 to = this.position().vectorTo(this.currentWaypoint.getCenter());
+            if (to.horizontalDistance() > MARCH_PATH_HOP) {
+                BlockPos hop = BlockPos.containing(this.position().add(to.normalize().scale(MARCH_PATH_HOP)));
+                // Only snap to the surface where the terrain already exists: getPositionOrSurface
+                // reads blocks, which in unexplored terrain would mean synchronous chunk
+                // GENERATION on the server thread, once a second, per leader.
+                if (this.level().hasChunkAt(hop)) hop = FormationUtils.getPositionOrSurface(this.level(), hop);
+                this.getNavigation().moveTo(hop.getX() + 0.5D, hop.getY(), hop.getZ() + 0.5D, PatrolSpeed.fromIndex(getPatrolSpeed()).toSpeed());
+            } else {
+                this.getNavigation().moveTo(currentWaypoint.getX(), currentWaypoint.getY(), currentWaypoint.getZ(), PatrolSpeed.fromIndex(getPatrolSpeed()).toSpeed());
+            }
+            Vec3 forward = to;
 
             if(army != null){
+                // Re-resolve the roster from its stored UUIDs BEFORE laying out the formation, so
+                // a unit that unloaded and came back gets a fresh slot in this same pass instead
+                // of being sent to a stale one far behind the column.
+                if (this.tickCount % 100 == 0) army.initRecruits(true);
+
                 FormationUtils.lineFormation(forward.normalize(), army.getAllRecruitUnits(), this.position(), 4, 1.75);
                 RecruitCommanderUtil.setRecruitsPatrolMoveSpeed(army.getAllRecruitUnits(),0.7F, 60);
+                this.marchCohesionTick();
             }
 
             //this.setRecruitsToMove(this.currentWaypoint);
@@ -450,6 +506,52 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
 
         if (horizontalCollision || minorHorizontalCollision) {
             this.getJumpControl().jump();
+        }
+    }
+
+    /**
+     * Pull stragglers back into the column. Even with the widened window a unit can end up
+     * outside it (stuck on terrain, unloaded during a restart, knocked off a mount), and nothing
+     * would ever recover it: RecruitProtectEntityGoal only looks 32 blocks for its protectee and
+     * clears shouldProtect when it fails, so a dropped unit is dropped permanently. Teleporting
+     * it onto its own formation slot is the same trick MessengerEntity already uses.
+     */
+    private void marchCohesionTick() {
+        // The guaranteed ticking margin of the current window. Measured from the leader rather
+        // than by comparing chunk coordinates: a chunk-delta test depends on where in its chunk
+        // the leader happens to stand, so it fires on a unit 17 blocks back and ignores one 30
+        // blocks back.
+        double margin = 16D * this.getChunkLoadRadius();
+        double marginSq = margin * margin;
+        int teleports = 0;
+
+        for (AbstractRecruitEntity recruit : army.getAllRecruitUnits()) {
+            if (teleports >= COHESION_MAX_TELEPORTS) break;
+            if (recruit == null || !recruit.isAlive()) continue;
+
+            Vec3 hold = recruit.getHoldPos();
+            if (hold == null) continue;
+
+            double distSq = recruit.distanceToSqr(hold);
+            if (distSq <= COHESION_LOST_DIST_SQ && recruit.distanceToSqr(this) <= marginSq) continue;
+            // Already standing on its slot: nothing to fix, and snapping it would burn the budget.
+            if (distSq < 4D) continue;
+
+            BlockPos safe = FormationUtils.getPositionOrSurface(this.level(), BlockPos.containing(hold));
+            // Move the MOUNT, not the rider: HorsemanEntity only ever spawns one horse (it sets
+            // HAD_HORSE), so dismounting a straggler would turn it into infantry permanently and
+            // abandon the horse. Same convention MessengerEntity already uses.
+            if (recruit.getVehicle() instanceof net.minecraft.world.entity.animal.horse.AbstractHorse horse) {
+                horse.teleportTo(safe.getX() + 0.5D, safe.getY(), safe.getZ() + 0.5D);
+            } else {
+                recruit.teleportTo(safe.getX() + 0.5D, safe.getY(), safe.getZ() + 0.5D);
+            }
+            // Deliberately NOT setShouldProtect(true): lineFormation just called
+            // setFollowState(3), which clears that flag, and re-setting it would leave the unit
+            // with both hold-pos and protect active — RecruitProtectEntityGoal outranks
+            // RecruitHoldPosGoal, so it would chase the leader instead of taking its slot, and
+            // the next pass would flip it back. The fresh holdPos plus the teleport is the fix.
+            teleports++;
         }
     }
 
@@ -829,6 +931,23 @@ public abstract class AbstractLeaderEntity extends AbstractChunkLoaderEntity imp
             RecruitCommanderUtil.setRecruitsWanderFreely(army.getAllRecruitUnits());
             RecruitCommanderUtil.setRecruitsListen(army.getAllRecruitUnits(), true);
         }
+        this.releaseFactionOffensive();
+    }
+
+    /**
+     * If this leader was its faction's tracked offensive commander, release the slot so the
+     * faction can marshal again. Without this the only release path in
+     * NpcFactionAIManager.evaluateOffensive is the 30-minute timeout — level.getEntity(uuid)
+     * returns null for a DEAD commander and an UNLOADED one alike, so a faction whose army was
+     * wiped out would sit idle for half an hour. Here we know it is death, not unloading.
+     */
+    private void releaseFactionOffensive() {
+        if (this.level().isClientSide() || this.getTeam() == null) return;
+        com.talhanation.recruits.world.RecruitsFaction faction =
+                com.talhanation.recruits.FactionEvents.recruitsFactionManager.getFactionByStringID(this.getTeam().getName());
+        if (faction == null || !this.getUUID().equals(faction.getActiveOffensiveCommander())) return;
+        faction.clearActiveOffensive();
+        com.talhanation.recruits.FactionEvents.recruitsFactionManager.save((ServerLevel) this.level());
     }
 
     @Override

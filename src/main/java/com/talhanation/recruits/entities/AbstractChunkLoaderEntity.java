@@ -15,6 +15,15 @@ import java.util.*;
 
 public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
     private Optional<RecruitsChunk> loadedChunk = Optional.empty();
+    private int loadedRadius = 1;
+    /**
+     * Forge fires our LoadingValidationCallback (Main.setup) BEFORE it reinstates persisted
+     * tickets, so anything the callback drops is gone for good. loadedChunk/loadedRadius come
+     * back from NBT regardless, so without a forced first pass a loader that never changes
+     * chunk — an idle leader, a scout holding position — would take the early return in
+     * updateChunkLoading and silently force nothing at all for the rest of the session.
+     */
+    private boolean forcedChunksResynced = false;
 
     public AbstractChunkLoaderEntity(EntityType<? extends AbstractChunkLoaderEntity> entityType, Level world) {
         super(entityType, world);
@@ -31,29 +40,46 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
         return true;
     }
 
+    /**
+     * Radius (in chunks) of the force-loaded square around this entity. Leaders widen it
+     * while marching an army so the whole column keeps entity-ticking, not just the 3x3
+     * around the leader (a 15-30 man formation is 15-25 blocks deep; the GUARANTEED ticking
+     * margin of a radius-r window is only 16*r blocks — the leader may sit on a chunk edge —
+     * so with r=1 the rear ranks froze, unloaded and were dropped from the army).
+     */
+    protected int getChunkLoadRadius() {
+        return 1;
+    }
+
     public void updateChunkLoading(){
-        if (!this.getCommandSenderWorld().isClientSide() && RecruitsServerConfig.RecruitsChunkLoading.get()) {
-            RecruitsChunk currentChunk = new RecruitsChunk(this.chunkPosition().x, this.chunkPosition().z);
-            if (loadedChunk.isEmpty()) {
-                this.setForceChunk(currentChunk, true);
-                loadedChunk = Optional.of(currentChunk);
+        if (this.getCommandSenderWorld().isClientSide() || !RecruitsServerConfig.RecruitsChunkLoading.get()) return;
+        // die() has already released everything; re-forcing through the ~20-tick death
+        // animation would only churn (and remove() releases it again straight after).
+        if (this.isDeadOrDying()) return;
 
-            } else if (!currentChunk.equals(loadedChunk.get())){
+        RecruitsChunk currentChunk = new RecruitsChunk(this.chunkPosition().x, this.chunkPosition().z);
+        int radius = this.getChunkLoadRadius();
+        boolean resync = !forcedChunksResynced;
 
-                Set<RecruitsChunk> toForce = getSetOfChunks(currentChunk);
-                Set<RecruitsChunk> toUnForce = getSetOfChunks(loadedChunk.get());
-                toUnForce.removeAll(toForce);
+        // RecruitsChunk has proper equals/hashCode now; without them this comparison was
+        // always false and every leader un-forced and re-forced all its chunks EVERY TICK
+        // (each re-add is a blocking full chunk load on the server thread).
+        if (!resync && loadedChunk.isPresent() && currentChunk.equals(loadedChunk.get()) && radius == loadedRadius) return;
 
-                //verbliebene chunks
-                Set<RecruitsChunk> forced = getSetOfChunks(loadedChunk.get());
-                toForce.removeAll(forced);
+        Set<RecruitsChunk> want = getSetOfChunks(currentChunk, radius);
+        Set<RecruitsChunk> have = loadedChunk.isPresent() ? getSetOfChunks(loadedChunk.get(), loadedRadius) : new HashSet<>();
 
-
-                toUnForce.forEach(chunk -> this.setForceChunk(chunk, false));
-                toForce.forEach(chunk -> this.setForceChunk(chunk, true));
-                loadedChunk = Optional.of(currentChunk);
-            }
+        for (RecruitsChunk chunk : have) {
+            if (!want.contains(chunk)) this.setForceChunk(chunk, false);
         }
+        for (RecruitsChunk chunk : want) {
+            // On the resync pass force everything: re-adding an already-forced chunk is a
+            // no-op in Forge, but skipping it after the callback dropped the ticket is not.
+            if (resync || !have.contains(chunk)) this.setForceChunk(chunk, true);
+        }
+        loadedChunk = Optional.of(currentChunk);
+        loadedRadius = radius;
+        forcedChunksResynced = true;
     }
 
     ////////////////////////////////////DATA////////////////////////////////////
@@ -63,6 +89,7 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
         if(loadedChunk.isPresent()) {
             nbt.putInt("chunkX", loadedChunk.get().x);
             nbt.putInt("chunkZ", loadedChunk.get().z);
+            nbt.putInt("chunkRadius", loadedRadius);
         }
     }
 
@@ -72,16 +99,17 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
             int x = nbt.getInt("chunkX");
             int z = nbt.getInt("chunkZ");
             loadedChunk = Optional.of(new RecruitsChunk(x, z));
+            loadedRadius = nbt.contains("chunkRadius") ? nbt.getInt("chunkRadius") : 1;
         }
     }
 
     ////////////////////////////////////GET////////////////////////////////////
 
-    private Set<RecruitsChunk> getSetOfChunks(RecruitsChunk chunk){
+    private Set<RecruitsChunk> getSetOfChunks(RecruitsChunk chunk, int radius){
         Set<RecruitsChunk> set = new HashSet<>();
 
-        for(int i = -1; i <= 1; i++){
-            for (int k = -1; k <= 1; k++){
+        for(int i = -radius; i <= radius; i++){
+            for (int k = -radius; k <= radius; k++){
                 set.add(new RecruitsChunk(chunk.x + i, chunk.z + k));
             }
         }
@@ -91,14 +119,34 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
     ////////////////////////////////////SET////////////////////////////////////
 
     private void setForceChunk(RecruitsChunk chunk, boolean add) {
-        // ticking=true: without it the forced chunks stay loaded but entities inside do
-        // NOT tick, so an army marching beyond player simulation distance froze mid-march.
-        ForgeChunkManager.forceChunk((ServerLevel) this.getCommandSenderWorld(), Main.MOD_ID, this, chunk.x, chunk.z, add, true);
+        // ticking=false. Forge grants a level-31 (ENTITY_TICKING) ticket either way, so
+        // entities inside the forced chunks tick regardless; the flag only adds random
+        // block ticks and HOSTILE MOB SPAWNING with no player nearby — which made night
+        // marches flip into endless State.ATTACKING against spawned mobs. The freeze bug
+        // was never this flag: it was the too-small window + the churn fixed above.
+        ForgeChunkManager.forceChunk((ServerLevel) this.getCommandSenderWorld(), Main.MOD_ID, this, chunk.x, chunk.z, add, false);
+    }
+
+    private void releaseAllChunks() {
+        loadedChunk.ifPresent(chunk -> this.getSetOfChunks(chunk, loadedRadius).forEach(c -> this.setForceChunk(c, false)));
+        loadedChunk = Optional.empty();
+    }
+
+    /**
+     * Release tickets on ANY destroying removal (death, /kill, discard), not just die().
+     * discard() used to leak the tickets forever — they are persisted in data/chunks.dat
+     * and re-applied on every boot. Deliberately NOT released on UNLOADED_*: that
+     * persistence is what lets a march resume after a server restart.
+     */
+    @Override
+    public void remove(net.minecraft.world.entity.Entity.RemovalReason reason) {
+        if (!this.getCommandSenderWorld().isClientSide() && reason.shouldDestroy()) releaseAllChunks();
+        super.remove(reason);
     }
 
     public void die(DamageSource dmg) {
         super.die(dmg);
-        if(!this.getCommandSenderWorld().isClientSide) loadedChunk.ifPresent(chunk -> this.getSetOfChunks(chunk).forEach(chunk1 -> this.setForceChunk(chunk1, false)));
+        if(!this.getCommandSenderWorld().isClientSide) releaseAllChunks();
     }
 
     public static class RecruitsChunk {
@@ -117,6 +165,16 @@ public abstract class AbstractChunkLoaderEntity extends BowmanEntity {
         public boolean isSame(RecruitsChunk otherChunk){
             if(otherChunk != null) return this.x == otherChunk.x && this.z == otherChunk.z;
             else return false;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof RecruitsChunk other && other.x == this.x && other.z == this.z;
+        }
+
+        @Override
+        public int hashCode() {
+            return 31 * x + z;
         }
 
         public RecruitsChunk getNextChunk(Direction direction) {
